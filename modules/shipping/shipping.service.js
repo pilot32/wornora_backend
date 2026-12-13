@@ -95,9 +95,12 @@ const getShippingQuoteForCartService = async (userId, data) => {
 
     const subTotal = cart?.items.reduce((sum, item) => {
         const product = item.productId;
-        const unitPrice = product && typeof product === 'object'
-            ? (product.discountedPrice ?? product.price ?? item.priceAddition ?? 0)
-            : (item.priceAddition || 0);
+        const productPrice = product && typeof product === 'object'
+            ? (product.discountedPrice != null && product.discountedPrice > 0
+                ? product.discountedPrice
+                : product.price)
+            : undefined;
+        const unitPrice = productPrice ?? item.priceAddition ?? 0;
         return sum + (unitPrice * item.quantity);
     }, 0) || 0;
     let discountAmount = 0;

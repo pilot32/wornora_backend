@@ -30,6 +30,8 @@ jest.mock('../modules/products/products.model', () => ({
     findByIdAndUpdate: jest.fn(),
     countDocuments: jest.fn(),
     updateOne: jest.fn(),
+    aggregate: jest.fn(),
+    populate: jest.fn(),
 }));
 
 jest.mock('../modules/categories/category.model', () => ({
@@ -38,7 +40,14 @@ jest.mock('../modules/categories/category.model', () => ({
 }));
 
 jest.mock('../modules/subcategories/subcategory.model', () => ({
+    find: jest.fn(),
     findById: jest.fn(),
+}));
+
+jest.mock('../modules/payments/razorpay.gateway', () => ({
+    createRazorpayOrder: jest.fn(),
+    getRazorpayKeyId: jest.fn(),
+    verifyRazorpayPaymentSignature: jest.fn(),
 }));
 
 jest.mock('../modules/cart/cart.model', () => ({
@@ -76,6 +85,7 @@ const User = require('../modules/users/user.models');
 const { getAddressByIdService } = require('../modules/address/address.service');
 const { quoteCartShipment } = require('../modules/shipping/shipping.service');
 
+const jwt = require('jsonwebtoken');
 const {
     validateCouponForCartService,
     incrementCouponUsage,
@@ -83,13 +93,19 @@ const {
 } = require('../modules/coupons/coupon.service');
 const {
     createCodOrderService,
+    verifyRazorpayPaymentService,
     cancelMyOrderService,
     getAllOrdersService,
 } = require('../modules/order/order.service');
 const { getAllProducts, getProductById } = require('../modules/customer/customer.controller');
 const { getAllCategoryService } = require('../modules/categories/category.service');
+const { getAllSubCategoriesService } = require('../modules/subcategories/subcategory.service');
 const { updateProductByIdService } = require('../modules/products/products.service');
 const { getProfile } = require('../modules/auth/auth.controller');
+const authMiddleware = require('../middlewares/auth.middleware');
+const roleMiddleware = require('../middlewares/role.middleware');
+const { verifyRazorpayPaymentSignature } = require('../modules/payments/razorpay.gateway');
+const { addToCart } = require('../modules/cart/cart.controller');
 
 const createMockRes = () => {
     const res = {};
@@ -385,5 +401,227 @@ describe('Backend audit bug fixes', () => {
                 token: expect.any(String),
             })
         );
+    });
+
+    test('authMiddleware blocks suspended users with 403 and syncs DB role changes immediately', async () => {
+        const testApp = express();
+        testApp.get('/protected', authMiddleware, (req, res) => res.json({ user: req.user }));
+        testApp.get('/admin-only', authMiddleware, roleMiddleware('ADMIN'), (req, res) => res.json({ ok: true }));
+        testApp.get('/profile', authMiddleware, getProfile);
+
+        const staleToken = jwt.sign({ userId: '507f1f77bcf86cd799439011', role: 'ADMIN' }, 'test-secret');
+
+        User.findById.mockResolvedValueOnce({
+            _id: '507f1f77bcf86cd799439011',
+            email: 'user@example.com',
+            role: 'USER',
+            isBlocked: true,
+        });
+        const blockedRes = await request(testApp)
+            .get('/protected')
+            .set('Authorization', `Bearer ${staleToken}`);
+        expect(blockedRes.status).toBe(403);
+
+        User.findById.mockResolvedValueOnce({
+            _id: '507f1f77bcf86cd799439011',
+            email: 'user@example.com',
+            role: 'USER',
+            isBlocked: false,
+        });
+        const demotedRes = await request(testApp)
+            .get('/admin-only')
+            .set('Authorization', `Bearer ${staleToken}`);
+        expect(demotedRes.status).toBe(403);
+
+        const refreshedMockUser = {
+            _id: '507f1f77bcf86cd799439011',
+            name: 'Demoted User',
+            email: 'user@example.com',
+            role: 'USER',
+            isBlocked: false,
+            toJSON() {
+                return { _id: this._id, name: this.name, email: this.email, role: this.role };
+            },
+        };
+        User.findById.mockResolvedValue(refreshedMockUser);
+        const profileRes = await request(testApp)
+            .get('/profile')
+            .set('Authorization', `Bearer ${staleToken}`);
+        expect(profileRes.status).toBe(200);
+        expect(profileRes.body.token).toEqual(expect.any(String));
+    });
+
+    test('discountedPrice: 0 is not treated as free in cart or COD order creation', async () => {
+        const userId = '507f1f77bcf86cd799439011';
+        const productId = '507f1f77bcf86cd799439012';
+        const product = {
+            _id: productId,
+            name: 'Silk Saree',
+            slug: 'silk-saree',
+            price: 2500,
+            discountedPrice: 0,
+            images: ['https://example.com/saree.jpg'],
+            stock: 5,
+            isActive: true,
+            sizes: [],
+            colors: [],
+        };
+
+        Product.findById.mockResolvedValue(product);
+        const cartDoc = {
+            _id: 'cart-1',
+            userId,
+            items: [],
+            appliedCoupon: null,
+            save: jest.fn().mockResolvedValue(),
+            populate: jest.fn().mockImplementation(function () {
+                this.items.forEach((item) => {
+                    item.productId = product;
+                });
+                return Promise.resolve(this);
+            }),
+        };
+        Cart.findOne.mockResolvedValue(cartDoc);
+
+        const cartRes = createMockRes();
+        await addToCart({ user: { userId }, body: { productId, quantity: 1 } }, cartRes);
+        expect(cartRes.status).toHaveBeenCalledWith(200);
+        expect(cartDoc.items[0].priceAddition).toBe(2500);
+
+        const mockSession = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn().mockResolvedValue(),
+        };
+        mongoose.startSession.mockResolvedValue(mockSession);
+        User.findById.mockResolvedValue({ _id: userId, email: 'user@example.com' });
+        Cart.findOne.mockReturnValue({
+            populate: jest.fn().mockResolvedValue({
+                _id: 'cart-1',
+                userId,
+                appliedCoupon: null,
+                items: [{ productId: product, quantity: 1, selectedSize: '', selectedColor: '' }],
+            }),
+        });
+        getAddressByIdService.mockResolvedValue({
+            fullName: 'Asha',
+            phone: '9876543210',
+            addressLine1: 'Line 1',
+            city: 'Jaipur',
+            state: 'Rajasthan',
+            postalCode: '302001',
+        });
+        quoteCartShipment.mockResolvedValue({
+            provider: 'mock',
+            providerQuoteId: 'q-1',
+            recommendedCourier: {
+                courierId: 'c-1',
+                courierName: 'Mock Surface',
+                estimatedDeliveryDays: { min: 3, max: 5 },
+            },
+            shipment: { chargeableWeightKg: 0.5 },
+            isEstimated: true,
+            deliveryCharge: 0,
+        });
+        Order.exists.mockResolvedValue(false);
+        Product.updateOne.mockResolvedValue({ modifiedCount: 1 });
+        Order.create.mockImplementation(async (docs) => docs);
+        Cart.updateOne.mockResolvedValue({ modifiedCount: 1 });
+
+        const order = await createCodOrderService(userId, {
+            shippingAddressId: '507f1f77bcf86cd799439013',
+            paymentMethod: 'COD',
+        });
+        expect(order.subTotal).toBe(2500);
+        expect(order.grandTotal).toBe(2500);
+    });
+
+    test('verifyRazorpayPaymentService enforces perUserLimit when verifying concurrent pending orders', async () => {
+        const userId = '507f1f77bcf86cd799439011';
+        const orderId = '507f1f77bcf86cd799439099';
+        const productId = '507f1f77bcf86cd799439012';
+        const pendingOrder = {
+            _id: orderId,
+            userId,
+            orderStatus: 'PENDING',
+            appliedCoupon: { code: 'WELCOME10' },
+            orderItems: [{ productId, name: 'Kurti', quantity: 1 }],
+            payment: {
+                method: 'RAZORPAY',
+                status: 'PENDING',
+                paymentDetails: { razorpayOrderId: 'rzp_order_1' },
+            },
+        };
+        Order.findOne.mockImplementation((filter) => {
+            if (filter && filter._id === orderId) {
+                return {
+                    ...pendingOrder,
+                    session: jest.fn().mockResolvedValue(pendingOrder),
+                };
+            }
+            return Promise.resolve(pendingOrder);
+        });
+        verifyRazorpayPaymentSignature.mockReturnValue(true);
+
+        const mockSession = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn().mockResolvedValue(),
+        };
+        mongoose.startSession.mockResolvedValue(mockSession);
+        Product.updateOne.mockResolvedValue({ modifiedCount: 1 });
+        Coupon.findOne.mockReturnValue({
+            session: jest.fn().mockResolvedValue({
+                code: 'WELCOME10',
+                isActive: true,
+                perUserLimit: 1,
+            }),
+        });
+        Order.countDocuments.mockReturnValue({
+            session: jest.fn().mockResolvedValue(1),
+        });
+
+        await expect(verifyRazorpayPaymentService(userId, {
+            orderId,
+            razorpayOrderId: 'rzp_order_1',
+            razorpayPaymentId: 'pay_1',
+            razorpaySignature: 'sig_1',
+        })).rejects.toThrow('You have reached the usage limit for this coupon');
+        expect(Coupon.findOneAndUpdate).not.toHaveBeenCalled();
+    });
+
+    test('customer getAllProducts sorts by effectivePrice when sortBy=price and categories/subcategories escape search regex', async () => {
+        Product.aggregate.mockResolvedValue([{ _id: 'p1', price: 2000, discountedPrice: 900 }]);
+        Product.countDocuments.mockResolvedValue(1);
+        Product.populate.mockResolvedValue([{ _id: 'p1', price: 2000, discountedPrice: 900 }]);
+
+        const res = createMockRes();
+        await getAllProducts({ query: { sortBy: 'price', sortOrder: 'asc' } }, res);
+        expect(Product.aggregate).toHaveBeenCalledWith(
+            expect.arrayContaining([
+                expect.objectContaining({
+                    $addFields: expect.objectContaining({ effectivePrice: expect.any(Object) }),
+                }),
+                expect.objectContaining({
+                    $sort: { effectivePrice: 1, createdAt: -1 },
+                }),
+            ])
+        );
+        expect(res.status).toHaveBeenCalledWith(200);
+
+        Category.find.mockReturnValue({ sort: jest.fn().mockResolvedValue([]) });
+        await getAllCategoryService({ search: 'Silk(New)+*' });
+        expect(Category.find).toHaveBeenCalledWith({
+            name: { $regex: 'Silk\\(New\\)\\+\\*', $options: 'i' },
+        });
+
+        Subcategory.find.mockReturnValue({
+            populate: jest.fn().mockReturnValue({ sort: jest.fn().mockResolvedValue([]) }),
+        });
+        await getAllSubCategoriesService({ search: 'Top[1]' });
+        expect(Subcategory.find).toHaveBeenCalledWith({
+            $or: [
+                { name: { $regex: 'Top\\[1\\]', $options: 'i' } },
+                { slug: { $regex: 'Top\\[1\\]', $options: 'i' } },
+            ],
+        });
     });
 });

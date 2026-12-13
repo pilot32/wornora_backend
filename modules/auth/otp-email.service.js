@@ -8,10 +8,9 @@ const parseSender = (fromValue) => {
     const trimmed = (fromValue || '').trim();
     const match = trimmed.match(/^(.+?)\s*<([^>]+)>$/);
     if (match) {
-        return {
-            name: match[1].replace(/^["']|["']$/g, '').trim(),
-            email: match[2].trim(),
-        };
+        const name = match[1].replace(/^["']|["']$/g, '').trim();
+        const email = match[2].trim();
+        return name ? { name, email } : { email };
     }
     return { email: trimmed };
 };

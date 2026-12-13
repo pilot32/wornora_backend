@@ -144,7 +144,7 @@ const createProductSchema = Joi.object({
     .required()
     .messages({
         'string.empty': 'Product name is required',
-        'string.min': 'Product name must be at least 3 characters',
+        'string.min': 'Product name must be at least 2 characters',
         'string.max': 'Product name cannot exceed 100 characters',
         'any.required': 'Product name is required'
     }),

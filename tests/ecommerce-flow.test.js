@@ -250,6 +250,7 @@ describe('e-commerce API smoke flow', () => {
         expect(await Order.countDocuments({ userId: customer._id })).toBe(1);
 
         expect((await Product.findById(productId)).stock).toBe(3);
+        expect((await Coupon.findOne({ code: couponCode })).usedCount).toBe(1);
         expect((await Cart.findOne({ userId: customer._id })).items).toHaveLength(0);
         expect(await Order.exists({ _id: firstOrderId, userId: customer._id })).toBeTruthy();
 

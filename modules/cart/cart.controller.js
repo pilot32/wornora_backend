@@ -75,7 +75,7 @@ const buildCartResponse = async (cart, userId) => {
         const subtotal = calculateCartSummary(cart).subtotal;
 
         try {
-            const couponResult = await validateCouponForCartService(cart.appliedCoupon, subtotal);
+            const couponResult = await validateCouponForCartService(cart.appliedCoupon, subtotal, new Date(), userId);
             coupon = couponResult.coupon;
         } catch (err) {
             cart.appliedCoupon = null;
@@ -301,7 +301,7 @@ const applyCouponToCart = async (req, res) => {
         await syncCartPrices(cart);
 
         const subtotal = calculateCartSummary(cart).subtotal;
-        const couponResult = await validateCouponForCartService(code, subtotal);
+        const couponResult = await validateCouponForCartService(code, subtotal, new Date(), userId);
 
         cart.appliedCoupon = couponResult.code;
         await cart.save();

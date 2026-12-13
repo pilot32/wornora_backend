@@ -133,9 +133,35 @@ const verifyOtp = async (req, res) => {
     }
 };
 
+const getProfile = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.userId);
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+
+        let token;
+        if (isWhitelistedAdminEmail(user.email) && user.role !== USER_ROLES.ADMIN) {
+            user.role = USER_ROLES.ADMIN;
+            await user.save();
+            token = createToken(user);
+        } else if (req.user.role !== user.role) {
+            token = createToken(user);
+        }
+
+        return res.status(200).json({
+            user: user.toJSON(),
+            ...(token ? { token } : {}),
+        });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+};
+
 module.exports = {
     getAdminEmails,
     isWhitelistedAdminEmail,
     requestOtp,
     verifyOtp,
+    getProfile,
 };

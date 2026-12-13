@@ -120,19 +120,28 @@ const getAllProductsService = async (query) => {
     if (tag) filter.tags = { $regex: `^${escapeRegex(tag)}$`, $options: 'i' };
 
     if (search) {
+        const escapedSearch = escapeRegex(search);
         filter.$or = [
-            { name: { $regex: search, $options: 'i' } },
-            { description: { $regex: search, $options: 'i' } },
-            { style: { $regex: search, $options: 'i' } },
-            { material: { $regex: search, $options: 'i' } },
-            { tags: { $regex: search, $options: 'i' } },
-            { 'colors.name': { $regex: search, $options: 'i' } }
+            { name: { $regex: escapedSearch, $options: 'i' } },
+            { description: { $regex: escapedSearch, $options: 'i' } },
+            { style: { $regex: escapedSearch, $options: 'i' } },
+            { material: { $regex: escapedSearch, $options: 'i' } },
+            { tags: { $regex: escapedSearch, $options: 'i' } },
+            { 'colors.name': { $regex: escapedSearch, $options: 'i' } }
         ];
     }
     if (minPrice !== undefined || maxPrice !== undefined) {
-        filter.price = {};
-        if (minPrice !== undefined) filter.price.$gte = parseFloat(minPrice);
-        if (maxPrice !== undefined) filter.price.$lte = parseFloat(maxPrice);
+        const effectivePriceExpr = {
+            $cond: [
+                { $and: [{ $ne: ['$discountedPrice', null] }, { $gt: ['$discountedPrice', 0] }] },
+                '$discountedPrice',
+                '$price'
+            ]
+        };
+        const priceConditions = [];
+        if (minPrice !== undefined) priceConditions.push({ $gte: [effectivePriceExpr, parseFloat(minPrice)] });
+        if (maxPrice !== undefined) priceConditions.push({ $lte: [effectivePriceExpr, parseFloat(maxPrice)] });
+        filter.$expr = priceConditions.length === 1 ? priceConditions[0] : { $and: priceConditions };
     }
 
     const pageNum = Math.max(1, parseInt(page));
@@ -226,7 +235,9 @@ const updateProductByIdService = async (id, data) => {
 
     // Determine the final price of the product
     const finalPrice = updateData.price ?? currentProduct.price;
-    const finalDiscountedPrice = updateData.discountedPrice ?? currentProduct.discountedPrice;
+    const finalDiscountedPrice = updateData.discountedPrice !== undefined
+        ? updateData.discountedPrice
+        : currentProduct.discountedPrice;
 
     if (finalPrice < 0) {
         throw new ApiError(400, 'Price cannot be negative');

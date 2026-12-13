@@ -53,10 +53,6 @@ const getAllCategoryService = async (query) => {
     const categories = await Category.find(filter)
         .sort({ createdAt: -1 });
 
-    if (!categories || categories.length === 0) {
-        throw new ApiError(404, 'No categories found');
-    }
-
     return categories;
 };
 

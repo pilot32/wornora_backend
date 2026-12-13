@@ -59,20 +59,29 @@ const getAllProducts = async (req,res)=>{
             filter.averageRating = { $gte: Number(minRating) };
         }
         if(search){
+            const escapedSearch = escapeRegex(search);
             filter.$or = [
-                { name: { $regex: search, $options: 'i' } },
-                { description: { $regex: search, $options: 'i' } },
-                { slug: { $regex: search, $options: 'i' } },
-                { style: { $regex: search, $options: 'i' } },
-                { material: { $regex: search, $options: 'i' } },
-                { tags: { $regex: search, $options: 'i' } },
-                { 'colors.name': { $regex: search, $options: 'i' } }
+                { name: { $regex: escapedSearch, $options: 'i' } },
+                { description: { $regex: escapedSearch, $options: 'i' } },
+                { slug: { $regex: escapedSearch, $options: 'i' } },
+                { style: { $regex: escapedSearch, $options: 'i' } },
+                { material: { $regex: escapedSearch, $options: 'i' } },
+                { tags: { $regex: escapedSearch, $options: 'i' } },
+                { 'colors.name': { $regex: escapedSearch, $options: 'i' } }
             ];
         }
         if(minPrice !== undefined || maxPrice !== undefined){
-            filter.price = {};
-            if(minPrice !== undefined) filter.price.$gte = Number(minPrice);
-            if(maxPrice !== undefined) filter.price.$lte = Number(maxPrice);
+            const effectivePriceExpr = {
+                $cond: [
+                    { $and: [{ $ne: ['$discountedPrice', null] }, { $gt: ['$discountedPrice', 0] }] },
+                    '$discountedPrice',
+                    '$price'
+                ]
+            };
+            const priceConditions = [];
+            if(minPrice !== undefined) priceConditions.push({ $gte: [effectivePriceExpr, Number(minPrice)] });
+            if(maxPrice !== undefined) priceConditions.push({ $lte: [effectivePriceExpr, Number(maxPrice)] });
+            filter.$expr = priceConditions.length === 1 ? priceConditions[0] : { $and: priceConditions };
         }
 
         const sort = {};
@@ -149,7 +158,7 @@ const getProductById = async(req,res)=>{
     .populate('subcategoryId','name');
 
     if(!product){
-        return res.status(400).json({'message':'no product found'});
+        return res.status(404).json({'message':'no product found'});
     }
     return res.status(200).json({product});
     }

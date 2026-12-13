@@ -15,6 +15,7 @@ const Product = require('../modules/products/products.model');
 const HeroSlide = require('../modules/home/heroSlide.model');
 const PromoBanner = require('../modules/home/promoBanner.model');
 const CategoryTile = require('../modules/home/categoryTile.model');
+const Coupon = require('../modules/coupons/coupon.model');
 
 const photos = path.resolve(__dirname, '../../photo');
 const photo = (name) => path.join(photos, name);
@@ -137,7 +138,45 @@ async function main() {
         { slug: tile.slug }, { $set: { ...tile, isActive: true } }, { new: true, upsert: true, setDefaultsOnInsert: true }
     )));
 
-    console.log(`Seed complete: 2 categories, 4 subcategories, ${products.length} products, 3 hero slides, 3 promo banners and 4 category banners.`);
+    const coupons = [
+        {
+            code: 'FESTIVE20',
+            description: '20% off on orders above Rs. 1,999 (max Rs. 1,500)',
+            discountType: 'percentage',
+            discountValue: 20,
+            minimumCartValue: 1999,
+            maximumDiscountAmount: 1500,
+            perUserLimit: 3,
+            isActive: true,
+        },
+        {
+            code: 'WELCOME10',
+            description: '10% off on your first order (max Rs. 800)',
+            discountType: 'percentage',
+            discountValue: 10,
+            minimumCartValue: 0,
+            maximumDiscountAmount: 800,
+            perUserLimit: 1,
+            isActive: true,
+        },
+        {
+            code: 'FLAT200',
+            description: 'Flat Rs. 200 off above Rs. 1,499',
+            discountType: 'fixed',
+            discountValue: 200,
+            minimumCartValue: 1499,
+            maximumDiscountAmount: null,
+            perUserLimit: 2,
+            isActive: true,
+        },
+    ];
+    await Promise.all(coupons.map(coupon => Coupon.findOneAndUpdate(
+        { code: coupon.code },
+        { $set: coupon },
+        { new: true, upsert: true, setDefaultsOnInsert: true }
+    )));
+
+    console.log(`Seed complete: 2 categories, 4 subcategories, ${products.length} products, 3 hero slides, 3 promo banners, 4 category banners and ${coupons.length} coupons.`);
 }
 
 main()

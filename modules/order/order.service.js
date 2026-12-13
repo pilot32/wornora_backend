@@ -5,7 +5,9 @@ const Product = require('../products/products.model');
 const User = require('../users/user.models');
 const { getAddressByIdService } = require('../address/address.service');
 const {
-    validateCouponForCartService
+    validateCouponForCartService,
+    incrementCouponUsage,
+    decrementCouponUsage
 } = require('../coupons/coupon.service');
 const { quoteCartShipment } = require('../shipping/shipping.service');
 const {
@@ -24,6 +26,7 @@ const {
 
 const getEffectivePrice = (product) => product.discountedPrice ?? product.price;
 const roundCurrency = (value) => Math.round(value * 100) / 100;
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const STOCK_RESTORE_STATUSES = [ORDER_STATUS.PLACED, ORDER_STATUS.CONFIRMED];
 const FINAL_STATUSES = [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED];
 const STATUS_TRANSITIONS = {
@@ -169,7 +172,7 @@ const getCheckoutDetails = async (userId, data, paymentMethod) => {
     let discountAmount = 0;
 
     if (cart.appliedCoupon) {
-        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal);
+        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal, new Date(), userId);
         appliedCoupon = {
             code: couponResult.coupon.code,
             discountType: couponResult.coupon.discountType,
@@ -240,7 +243,7 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
     let discountAmount = 0;
 
     if (cart.appliedCoupon) {
-        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal);
+        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal, new Date(), userId);
         appliedCoupon = {
             code: couponResult.coupon.code,
             discountType: couponResult.coupon.discountType,
@@ -280,6 +283,10 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
                 if (updateResult.modifiedCount !== 1) {
                     throw new ApiError(400, `${item.productId.name} is no longer available in the requested quantity`);
                 }
+            }
+
+            if (appliedCoupon.code) {
+                await incrementCouponUsage(appliedCoupon.code, session);
             }
 
             const [order] = await Order.create([{
@@ -458,6 +465,10 @@ const verifyRazorpayPaymentService = async (userId, data) => {
                 }
             }
 
+            if (order.appliedCoupon?.code) {
+                await incrementCouponUsage(order.appliedCoupon.code, session);
+            }
+
             order.orderStatus = ORDER_STATUS.PLACED;
             order.payment.status = PAYMENT_STATUS.PAID;
             order.payment.transactionId = data.razorpayPaymentId;
@@ -525,10 +536,12 @@ const getAllOrdersService = async (query) => {
     }
 
     if (search) {
+        const escaped = escapeRegex(search.trim());
         filter.$or = [
-            { orderNumber: { $regex: search, $options: 'i' } },
-            { 'shippingAddress.email': { $regex: search, $options: 'i' } },
-            { 'shippingAddress.phone': { $regex: search, $options: 'i' } }
+            { orderNumber: { $regex: escaped, $options: 'i' } },
+            { 'shippingAddress.fullName': { $regex: escaped, $options: 'i' } },
+            { 'shippingAddress.email': { $regex: escaped, $options: 'i' } },
+            { 'shippingAddress.phone': { $regex: escaped, $options: 'i' } }
         ];
     }
 
@@ -602,6 +615,10 @@ const updateOrderStatusService = async (id, data) => {
                         { session }
                     );
                 }
+
+                if (order.appliedCoupon?.code) {
+                    await decrementCouponUsage(order.appliedCoupon.code, session);
+                }
             }
 
             order.orderStatus = data.orderStatus;
@@ -667,6 +684,10 @@ const cancelMyOrderService = async (userId, id, data) => {
                     { $inc: { stock: item.quantity } },
                     { session }
                 );
+            }
+
+            if (order.appliedCoupon?.code) {
+                await decrementCouponUsage(order.appliedCoupon.code, session);
             }
 
             order.orderStatus = ORDER_STATUS.CANCELLED;

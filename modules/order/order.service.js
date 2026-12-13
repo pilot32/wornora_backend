@@ -260,7 +260,7 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
     });
     const deliveryCharges = shippingQuote.deliveryCharge;
     const tax = 0;
-    const grandTotal = Math.max(subTotal - discountAmount + deliveryCharges + tax, 0);
+    const grandTotal = roundCurrency(Math.max(subTotal - discountAmount + deliveryCharges + tax, 0));
     const orderNumber = await createUniqueOrderNumber();
 
     const session = await mongoose.startSession();
@@ -605,8 +605,10 @@ const updateOrderStatusService = async (id, data) => {
             statusChanged = order.orderStatus !== data.orderStatus;
 
             if (
-                data.orderStatus === ORDER_STATUS.CANCELLED &&
-                STOCK_RESTORE_STATUSES.includes(order.orderStatus)
+                (data.orderStatus === ORDER_STATUS.CANCELLED &&
+                    STOCK_RESTORE_STATUSES.includes(order.orderStatus)) ||
+                (data.orderStatus === ORDER_STATUS.RETURNED &&
+                    order.orderStatus === ORDER_STATUS.DELIVERED)
             ) {
                 for (const item of order.orderItems) {
                     await Product.updateOne(

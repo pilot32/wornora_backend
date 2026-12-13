@@ -1,5 +1,6 @@
 const express = require('express');
 const cors = require('cors');
+const mongoose = require('mongoose');
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./config/swagger');
 const authRoutes = require('./modules/auth/auth.route');
@@ -64,6 +65,22 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
 }));
 app.use(express.json());
+app.get('/health', (req, res) => {
+    const dbConnected = mongoose.connection.readyState === 1;
+    res.status(200).json({
+        success: true,
+        status: 'ok',
+        database: dbConnected ? 'connected' : 'disconnected',
+    });
+});
+app.get('/api/health', (req, res) => {
+    const dbConnected = mongoose.connection.readyState === 1;
+    res.status(200).json({
+        success: true,
+        status: 'ok',
+        database: dbConnected ? 'connected' : 'disconnected',
+    });
+});
 app.get('/api-docs.json', (req, res) => res.json(swaggerSpec));
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.use('/api/auth', authRoutes);
@@ -82,6 +99,12 @@ app.use('/api/wishlist', wishlistRoutes);
 app.use('/api/admin', adminDashboardRoutes);
 app.use('/api/shipping', shippingRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api', (req, res) => {
+    res.status(404).json({
+        success: false,
+        message: `Route not found: ${req.method} ${req.originalUrl}`,
+    });
+});
 app.use(errorMiddleware);
 
 module.exports = app;

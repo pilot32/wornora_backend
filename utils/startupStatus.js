@@ -113,6 +113,21 @@ const checkCloudinaryStatus = () => {
     };
 };
 
+const checkAdminWhitelistStatus = () => {
+    const adminEmails = (process.env.ADMIN_EMAILS || '')
+        .split(',')
+        .map((entry) => entry.trim().toLowerCase())
+        .filter(Boolean);
+
+    return {
+        configured: adminEmails.length > 0,
+        count: adminEmails.length,
+        detail: adminEmails.length > 0
+            ? `${adminEmails.length} email(s) whitelisted via ADMIN_EMAILS`
+            : 'Database role only (ADMIN_EMAILS not set)',
+    };
+};
+
 const getStartupStatus = async () => {
     const dbConnected = mongoose.connection.readyState === 1;
     const database = {
@@ -125,8 +140,9 @@ const getStartupStatus = async () => {
     const shipping = checkShippingProviderStatus();
     const payment = checkPaymentProviderStatus();
     const media = checkCloudinaryStatus();
+    const admin = checkAdminWhitelistStatus();
 
-    return { database, email, shipping, payment, media };
+    return { database, email, shipping, payment, media, admin };
 };
 
 const printStartupStatus = (status, port) => {
@@ -157,6 +173,7 @@ const printStartupStatus = (status, port) => {
     console.log(`Shipping : ${shippingLine}`);
     console.log(`Payment  : ${paymentLine}`);
     console.log(`Media    : ${mediaLine}`);
+    console.log(`Admins   : ${status.admin.detail}`);
     console.log('======================================\n');
 };
 

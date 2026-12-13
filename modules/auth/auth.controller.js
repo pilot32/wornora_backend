@@ -2,11 +2,21 @@ const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../users/user.models');
+const USER_ROLES = require('../../constants/roles');
 const { sendOtpEmail } = require('./otp-email.service');
 
 const OTP_EXPIRY_MS = 10 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
+
+const getAdminEmails = () => (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+
+const isWhitelistedAdminEmail = (email) => (
+    getAdminEmails().includes((email || '').trim().toLowerCase())
+);
 
 const createToken = (user) => jwt.sign(
     { userId: user._id, role: user.role },
@@ -24,6 +34,7 @@ const clearOtp = (user) => {
 const requestOtp = async (req, res) => {
     try {
         const { email, name } = req.body;
+        const shouldBeAdmin = isWhitelistedAdminEmail(email);
         let user = await User.findOne({ email }).select('+loginOtpHash +loginOtpExpiresAt +loginOtpAttempts +loginOtpLastSentAt');
 
         if (!user) {
@@ -34,7 +45,13 @@ const requestOtp = async (req, res) => {
                 });
             }
 
-            user = await User.create({ name, email });
+            user = await User.create({
+                name,
+                email,
+                role: shouldBeAdmin ? USER_ROLES.ADMIN : USER_ROLES.USER,
+            });
+        } else if (shouldBeAdmin && user.role !== USER_ROLES.ADMIN) {
+            user.role = USER_ROLES.ADMIN;
         }
 
         if (user.loginOtpLastSentAt && Date.now() - user.loginOtpLastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
@@ -99,6 +116,9 @@ const verifyOtp = async (req, res) => {
             return res.status(400).json({ message: 'Incorrect verification code' });
         }
 
+        if (isWhitelistedAdminEmail(user.email) && user.role !== USER_ROLES.ADMIN) {
+            user.role = USER_ROLES.ADMIN;
+        }
         user.emailVerified = true;
         clearOtp(user);
         await user.save();
@@ -114,6 +134,8 @@ const verifyOtp = async (req, res) => {
 };
 
 module.exports = {
+    getAdminEmails,
+    isWhitelistedAdminEmail,
     requestOtp,
     verifyOtp,
 };

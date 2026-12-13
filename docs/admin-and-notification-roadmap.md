@@ -629,12 +629,11 @@ CORS_ORIGIN=https://wornora.vercel.app,http://localhost:5173,http://127.0.0.1:51
 
 ## QA admin test account
 
-Use an `ADMIN` role account in the database and sign in via Email OTP (`/api/auth/request-otp` + `/api/auth/verify-otp`).
+Add authorized admin emails to `ADMIN_EMAILS` in `backend/.env` (comma-separated) so they automatically receive `role: ADMIN` when signing in via Email OTP (`/api/auth/request-otp` + `/api/auth/verify-otp`).
 
-```text
-Email: ojhaakshat429@gmail.com
-Role: ADMIN
+```env
+ADMIN_EMAILS=owner@yourdomain.com
 ```
 
-Ensure only authorized owner/team emails have the `ADMIN` role before production launch.
+Ensure only authorized owner/team emails are listed in `ADMIN_EMAILS` or have `role: ADMIN` before production launch.
 

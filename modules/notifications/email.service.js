@@ -1,10 +1,45 @@
+const { BrevoClient } = require('@getbrevo/brevo');
+const { parseSender } = require('../auth/otp-email.service');
+
 const EMAIL_TIMEOUT_MS = 10 * 1000;
 
-const isEmailConfigured = () => (
-    (process.env.EMAIL_PROVIDER || '').toLowerCase() === 'resend' &&
-    Boolean(process.env.EMAIL_API_KEY) &&
-    Boolean(process.env.EMAIL_FROM)
-);
+const normalizeRecipients = (to) => {
+    const rawList = Array.isArray(to) ? to : String(to || '').split(',');
+    return Array.from(
+        new Set(
+            rawList
+                .map((entry) => String(entry || '').trim())
+                .filter(Boolean)
+        )
+    );
+};
+
+const getEmailProvider = () => (process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
+
+const isEmailConfigured = () => {
+    const provider = getEmailProvider();
+
+    if (provider === 'brevo') {
+        return Boolean(process.env.BREVO_API_KEY && process.env.EMAIL_FROM);
+    }
+
+    if (provider === 'resend') {
+        return Boolean(process.env.EMAIL_API_KEY && process.env.EMAIL_FROM);
+    }
+
+    return false;
+};
+
+const sendWithBrevo = async ({ to, subject, html, text }) => {
+    const client = new BrevoClient({ apiKey: process.env.BREVO_API_KEY });
+    await client.transactionalEmails.sendTransacEmail({
+        sender: parseSender(process.env.EMAIL_FROM),
+        to: to.map((email) => ({ email })),
+        subject,
+        htmlContent: html,
+        textContent: text,
+    });
+};
 
 const sendWithResend = async ({ to, subject, html, text }) => {
     const response = await fetch('https://api.resend.com/emails', {
@@ -16,7 +51,7 @@ const sendWithResend = async ({ to, subject, html, text }) => {
         },
         body: JSON.stringify({
             from: process.env.EMAIL_FROM,
-            to: [to],
+            to,
             subject,
             html,
             text,
@@ -29,11 +64,16 @@ const sendWithResend = async ({ to, subject, html, text }) => {
 };
 
 const sendEmail = async ({ to, subject, html, text }) => {
-    const provider = (process.env.EMAIL_PROVIDER || '').toLowerCase();
+    const recipients = normalizeRecipients(to);
+    if (recipients.length === 0) {
+        return { sent: false, reason: 'missing_recipient' };
+    }
+
+    const provider = getEmailProvider();
 
     if (provider === 'console' && process.env.NODE_ENV !== 'production') {
-        console.log(`Email to ${to}: ${subject}`);
-        return { sent: true, provider: 'console' };
+        console.log(`Email to ${recipients.join(', ')}: ${subject}`);
+        return { sent: true, provider: 'console', to: recipients };
     }
 
     if (!isEmailConfigured()) {
@@ -41,11 +81,17 @@ const sendEmail = async ({ to, subject, html, text }) => {
         return { sent: false, reason: 'not_configured' };
     }
 
-    await sendWithResend({ to, subject, html, text });
-    return { sent: true, provider: 'resend' };
+    if (provider === 'brevo') {
+        await sendWithBrevo({ to: recipients, subject, html, text });
+        return { sent: true, provider: 'brevo', to: recipients };
+    }
+
+    await sendWithResend({ to: recipients, subject, html, text });
+    return { sent: true, provider: 'resend', to: recipients };
 };
 
 module.exports = {
     isEmailConfigured,
+    normalizeRecipients,
     sendEmail,
 };

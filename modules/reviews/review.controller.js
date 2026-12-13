@@ -3,6 +3,7 @@ const ApiResponse = require('../../utils/apiResponse');
 const {
     getProductReviewsService,
     getMyReviewsService,
+    getReviewEligibilityService,
     createReviewService,
     updateReviewService,
     deleteReviewService
@@ -13,6 +14,14 @@ const getProductReviews = asyncHandler(async (req, res) => {
 
     res.status(200).json(
         new ApiResponse(200, 'Reviews fetched successfully', result)
+    );
+});
+
+const getReviewEligibility = asyncHandler(async (req, res) => {
+    const result = await getReviewEligibilityService(req.user.userId, req.params.productId);
+
+    res.status(200).json(
+        new ApiResponse(200, 'Review eligibility checked successfully', result)
     );
 });
 
@@ -51,6 +60,7 @@ const deleteReview = asyncHandler(async (req, res) => {
 module.exports = {
     getProductReviews,
     getMyReviews,
+    getReviewEligibility,
     createReview,
     updateReview,
     deleteReview

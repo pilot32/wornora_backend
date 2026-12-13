@@ -1,4 +1,4 @@
-const { sendEmail } = require('./email.service');
+const { sendEmail, normalizeRecipients } = require('./email.service');
 
 const formatCurrency = (amount) => new Intl.NumberFormat('en-IN', {
     style: 'currency',
@@ -13,15 +13,29 @@ const escapeHtml = (value = '') => String(value)
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
 
-const buildItemsHtml = (order) => order.orderItems.map((item) => (
-    `<li>${escapeHtml(item.name)} × ${item.quantity} — ${formatCurrency(item.totalPrice)}</li>`
+const formatItemVariant = (item) => {
+    const parts = [
+        item.selectedSize ? `Size: ${item.selectedSize}` : '',
+        item.selectedColor ? `Color: ${item.selectedColor}` : '',
+    ].filter(Boolean);
+    return parts.length ? ` (${parts.join(', ')})` : '';
+};
+
+const buildItemsHtml = (order) => (order.orderItems || []).map((item) => (
+    `<li>${escapeHtml(item.name)}${escapeHtml(formatItemVariant(item))} × ${item.quantity} — ${formatCurrency(item.totalPrice)}</li>`
 )).join('');
 
-const buildItemsText = (order) => order.orderItems.map((item) => (
-    `- ${item.name} × ${item.quantity}: ${formatCurrency(item.totalPrice)}`
+const buildItemsText = (order) => (order.orderItems || []).map((item) => (
+    `- ${item.name}${formatItemVariant(item)} × ${item.quantity}: ${formatCurrency(item.totalPrice)}`
 )).join('\n');
 
 const getCustomerEmail = (order) => order.shippingAddress?.email || order.billingAddress?.email;
+
+const getAdminNotificationEmails = () => normalizeRecipients(
+    process.env.ADMIN_ORDER_EMAIL || process.env.ADMIN_EMAILS || ''
+);
+
+const getFrontendBaseUrl = () => (process.env.FRONTEND_URL || '').trim().replace(/\/+$/, '');
 
 const getPaymentDescription = (order) => {
     if (order.payment?.method === 'RAZORPAY') {
@@ -29,6 +43,40 @@ const getPaymentDescription = (order) => {
     }
 
     return 'Cash on Delivery';
+};
+
+const formatAddressText = (address = {}) => [
+    address.fullName,
+    address.addressLine1,
+    address.addressLine2,
+    [address.city, address.state, address.postalCode].filter(Boolean).join(', '),
+    address.country,
+    address.phone ? `Phone: ${address.phone}` : '',
+].filter(Boolean).join('\n');
+
+const formatAddressHtml = (address = {}) => escapeHtml(formatAddressText(address)).replace(/\n/g, '<br>');
+
+const getStatusSubject = (order, trackingUpdatedOnly) => {
+    const status = String(order.orderStatus || '').toUpperCase();
+    if (trackingUpdatedOnly) {
+        return `Shipping update for order ${order.orderNumber}`;
+    }
+    switch (status) {
+        case 'CONFIRMED':
+            return `Order ${order.orderNumber} is confirmed`;
+        case 'SHIPPED':
+            return `Order ${order.orderNumber} has shipped`;
+        case 'OUT_FOR_DELIVERY':
+            return `Order ${order.orderNumber} is out for delivery`;
+        case 'DELIVERED':
+            return `Order ${order.orderNumber} has been delivered`;
+        case 'CANCELLED':
+            return `Order ${order.orderNumber} has been cancelled`;
+        case 'RETURNED':
+            return `Order ${order.orderNumber} has been marked returned`;
+        default:
+            return `Order ${order.orderNumber} is ${status.replace(/_/g, ' ').toLowerCase()}`;
+    }
 };
 
 const sendCustomerOrderConfirmation = async (order) => {
@@ -42,39 +90,91 @@ const sendCustomerOrderConfirmation = async (order) => {
     const itemsHtml = buildItemsHtml(order);
     const itemsText = buildItemsText(order);
     const paymentDescription = getPaymentDescription(order);
+    const frontendUrl = getFrontendBaseUrl();
+    const customerOrderUrl = frontendUrl ? `${frontendUrl}/profile?tab=orders` : '';
 
     await sendEmail({
         to: email,
         subject: `We received your order ${order.orderNumber}`,
-        html: `<h2>Thanks for your order, ${escapeHtml(order.shippingAddress?.fullName || 'there')}.</h2><p>Your order <strong>${escapeHtml(order.orderNumber)}</strong> has been placed.</p><ul>${itemsHtml}</ul><p><strong>Total: ${total}</strong></p><p>Payment: ${escapeHtml(paymentDescription)}</p>`,
-        text: `Thanks for your order. Order ${order.orderNumber} has been placed.\n\n${itemsText}\n\nTotal: ${total}\nPayment: ${paymentDescription}`,
+        html: `
+            <h2>Thanks for your order, ${escapeHtml(order.shippingAddress?.fullName || 'there')}.</h2>
+            <p>Your order <strong>${escapeHtml(order.orderNumber)}</strong> has been placed.</p>
+            <ul>${itemsHtml}</ul>
+            <p>Subtotal: ${formatCurrency(order.subTotal)}</p>
+            ${order.discountAmount > 0 ? `<p>Discount${order.appliedCoupon?.code ? ` (${escapeHtml(order.appliedCoupon.code)})` : ''}: -${formatCurrency(order.discountAmount)}</p>` : ''}
+            <p>Delivery: ${order.deliveryCharges > 0 ? formatCurrency(order.deliveryCharges) : 'FREE'}</p>
+            <p><strong>Total: ${total}</strong></p>
+            <p>Payment: ${escapeHtml(paymentDescription)}</p>
+            <p><strong>Delivering to:</strong><br>${formatAddressHtml(order.shippingAddress)}</p>
+            ${customerOrderUrl ? `<p><a href="${escapeHtml(customerOrderUrl)}">View your orders</a></p>` : ''}
+        `,
+        text: [
+            `Thanks for your order, ${order.shippingAddress?.fullName || 'there'}.`,
+            `Order ${order.orderNumber} has been placed.`,
+            '',
+            itemsText,
+            '',
+            `Subtotal: ${formatCurrency(order.subTotal)}`,
+            order.discountAmount > 0 ? `Discount: -${formatCurrency(order.discountAmount)}` : null,
+            `Delivery: ${order.deliveryCharges > 0 ? formatCurrency(order.deliveryCharges) : 'FREE'}`,
+            `Total: ${total}`,
+            `Payment: ${paymentDescription}`,
+            '',
+            'Delivering to:',
+            formatAddressText(order.shippingAddress),
+            customerOrderUrl ? `\nView your orders: ${customerOrderUrl}` : null,
+        ].filter((line) => line !== null).join('\n'),
     });
 };
 
 const sendAdminNewOrderAlert = async (order) => {
-    const email = process.env.ADMIN_ORDER_EMAIL;
-    if (!email) {
-        console.warn(`Admin order alert skipped for ${order.orderNumber}: ADMIN_ORDER_EMAIL is not configured`);
+    const adminEmails = getAdminNotificationEmails();
+    if (adminEmails.length === 0) {
+        console.warn(`Admin order alert skipped for ${order.orderNumber}: ADMIN_ORDER_EMAIL and ADMIN_EMAILS are not configured`);
         return;
     }
 
-    const orderUrl = process.env.FRONTEND_URL
-        ? `${process.env.FRONTEND_URL.replace(/\/$/, '')}/admin/orders/${order._id}`
-        : '';
+    const frontendUrl = getFrontendBaseUrl();
+    const orderUrl = frontendUrl ? `${frontendUrl}/admin/orders/${order._id}` : '';
     const customer = order.shippingAddress || {};
     const itemsHtml = buildItemsHtml(order);
     const itemsText = buildItemsText(order);
     const paymentDescription = getPaymentDescription(order);
+    const courierName = order.shippingQuote?.courierName || '';
 
     await sendEmail({
-        to: email,
-        subject: `New order ${order.orderNumber}`,
-        html: `<h2>New order received</h2><p><strong>${escapeHtml(order.orderNumber)}</strong> — ${formatCurrency(order.grandTotal)}</p><p>Payment: ${escapeHtml(paymentDescription)}</p><p>Customer: ${escapeHtml(customer.fullName)} (${escapeHtml(customer.email)})</p><ul>${itemsHtml}</ul>${orderUrl ? `<p><a href="${escapeHtml(orderUrl)}">Open order in admin</a></p>` : ''}`,
-        text: `New order ${order.orderNumber}\nPayment: ${paymentDescription}\nCustomer: ${customer.fullName} (${customer.email})\n\n${itemsText}\n\nTotal: ${formatCurrency(order.grandTotal)}${orderUrl ? `\nAdmin: ${orderUrl}` : ''}`,
+        to: adminEmails,
+        subject: `New order ${order.orderNumber} — ${formatCurrency(order.grandTotal)}`,
+        html: `
+            <h2>New order received</h2>
+            <p><strong>${escapeHtml(order.orderNumber)}</strong> — ${formatCurrency(order.grandTotal)}</p>
+            <p>Payment: ${escapeHtml(paymentDescription)} (${escapeHtml(order.payment?.status || 'PENDING')})</p>
+            ${courierName ? `<p>Courier quote: ${escapeHtml(courierName)}</p>` : ''}
+            <p>Customer: ${escapeHtml(customer.fullName)} (${escapeHtml(customer.email)}, ${escapeHtml(customer.phone)})</p>
+            <p><strong>Shipping Address:</strong><br>${formatAddressHtml(customer)}</p>
+            <ul>${itemsHtml}</ul>
+            <p>Subtotal: ${formatCurrency(order.subTotal)} | Discount: ${formatCurrency(order.discountAmount)} | Delivery: ${formatCurrency(order.deliveryCharges)} | <strong>Grand Total: ${formatCurrency(order.grandTotal)}</strong></p>
+            ${orderUrl ? `<p><a href="${escapeHtml(orderUrl)}">Open order in admin</a></p>` : ''}
+        `,
+        text: [
+            `New order ${order.orderNumber}`,
+            `Grand Total: ${formatCurrency(order.grandTotal)}`,
+            `Payment: ${paymentDescription} (${order.payment?.status || 'PENDING'})`,
+            courierName ? `Courier quote: ${courierName}` : null,
+            `Customer: ${customer.fullName} (${customer.email}, ${customer.phone})`,
+            '',
+            'Shipping Address:',
+            formatAddressText(customer),
+            '',
+            itemsText,
+            '',
+            `Subtotal: ${formatCurrency(order.subTotal)} | Discount: ${formatCurrency(order.discountAmount)} | Delivery: ${formatCurrency(order.deliveryCharges)} | Grand Total: ${formatCurrency(order.grandTotal)}`,
+            orderUrl ? `Admin link: ${orderUrl}` : null,
+        ].filter((line) => line !== null).join('\n'),
     });
 };
 
-const sendCustomerStatusUpdate = async (order) => {
+const sendCustomerStatusUpdate = async (order, { trackingUpdatedOnly = false } = {}) => {
     const email = getCustomerEmail(order);
     if (!email) {
         console.warn(`Order status email skipped for ${order.orderNumber}: customer email is missing`);
@@ -82,23 +182,79 @@ const sendCustomerStatusUpdate = async (order) => {
     }
 
     const status = String(order.orderStatus || '').replace(/_/g, ' ');
-    const trackingHtml = order.trackingUrl
-        ? `<p><a href="${escapeHtml(order.trackingUrl)}">Track your order</a></p>`
-        : '';
-    const trackingText = order.trackingUrl ? `\nTrack your order: ${order.trackingUrl}` : '';
+    const courierName = order.shippingQuote?.courierName || '';
+    const frontendUrl = getFrontendBaseUrl();
+    const customerOrderUrl = frontendUrl ? `${frontendUrl}/profile?tab=orders` : '';
+
+    const trackingHtmlParts = [];
+    if (courierName) trackingHtmlParts.push(`<p>Courier: <strong>${escapeHtml(courierName)}</strong></p>`);
+    if (order.trackingNumber) trackingHtmlParts.push(`<p>Tracking number: <strong>${escapeHtml(order.trackingNumber)}</strong></p>`);
+    if (order.trackingUrl) trackingHtmlParts.push(`<p><a href="${escapeHtml(order.trackingUrl)}">Track your shipment</a></p>`);
+
+    const trackingTextParts = [];
+    if (courierName) trackingTextParts.push(`Courier: ${courierName}`);
+    if (order.trackingNumber) trackingTextParts.push(`Tracking number: ${order.trackingNumber}`);
+    if (order.trackingUrl) trackingTextParts.push(`Track your shipment: ${order.trackingUrl}`);
+
+    const leadHtml = trackingUpdatedOnly
+        ? `<p>Here is the latest shipping update for your order <strong>${escapeHtml(order.orderNumber)}</strong> (status: <strong>${escapeHtml(status)}</strong>).</p>`
+        : `<p>Your order <strong>${escapeHtml(order.orderNumber)}</strong> is now <strong>${escapeHtml(status)}</strong>.</p>`;
+
+    const leadText = trackingUpdatedOnly
+        ? `Shipping update for your order ${order.orderNumber} (status: ${status}).`
+        : `Your order ${order.orderNumber} is now ${status}.`;
 
     await sendEmail({
         to: email,
-        subject: `Order ${order.orderNumber} is ${status}`,
-        html: `<p>Your order <strong>${escapeHtml(order.orderNumber)}</strong> is now <strong>${escapeHtml(status)}</strong>.</p>${trackingHtml}`,
-        text: `Your order ${order.orderNumber} is now ${status}.${trackingText}`,
+        subject: getStatusSubject(order, trackingUpdatedOnly),
+        html: `
+            ${leadHtml}
+            ${trackingHtmlParts.join('')}
+            ${customerOrderUrl ? `<p><a href="${escapeHtml(customerOrderUrl)}">View order details</a></p>` : ''}
+        `,
+        text: [
+            leadText,
+            ...trackingTextParts,
+            customerOrderUrl ? `View order details: ${customerOrderUrl}` : null,
+        ].filter(Boolean).join('\n'),
+    });
+};
+
+const sendAdminOrderCancelledAlert = async (order) => {
+    const adminEmails = getAdminNotificationEmails();
+    if (adminEmails.length === 0) {
+        return;
+    }
+
+    const frontendUrl = getFrontendBaseUrl();
+    const orderUrl = frontendUrl ? `${frontendUrl}/admin/orders/${order._id}` : '';
+    const customer = order.shippingAddress || {};
+
+    await sendEmail({
+        to: adminEmails,
+        subject: `Order ${order.orderNumber} cancelled by customer`,
+        html: `
+            <h2>Order cancelled by customer</h2>
+            <p><strong>${escapeHtml(order.orderNumber)}</strong> (${formatCurrency(order.grandTotal)}) has been cancelled.</p>
+            <p>Customer: ${escapeHtml(customer.fullName)} (${escapeHtml(customer.email)})</p>
+            ${order.adminNote ? `<p>${escapeHtml(order.adminNote)}</p>` : ''}
+            ${orderUrl ? `<p><a href="${escapeHtml(orderUrl)}">View order in admin</a></p>` : ''}
+        `,
+        text: [
+            `Order ${order.orderNumber} (${formatCurrency(order.grandTotal)}) has been cancelled by the customer.`,
+            `Customer: ${customer.fullName} (${customer.email})`,
+            order.adminNote || null,
+            orderUrl ? `Admin link: ${orderUrl}` : null,
+        ].filter(Boolean).join('\n'),
     });
 };
 
 const runSafely = (label, task) => {
-    Promise.resolve(task()).catch((error) => {
-        console.error(`${label} email failed:`, error.message);
-    });
+    return Promise.resolve()
+        .then(task)
+        .catch((error) => {
+            console.error(`${label} email failed:`, error.message);
+        });
 };
 
 const notifyOrderPlaced = (order) => {
@@ -106,11 +262,22 @@ const notifyOrderPlaced = (order) => {
     runSafely('Admin new-order alert', () => sendAdminNewOrderAlert(order));
 };
 
-const notifyOrderStatusChanged = (order) => {
-    runSafely('Customer order status update', () => sendCustomerStatusUpdate(order));
+const notifyOrderStatusChanged = (order, options = {}) => {
+    runSafely('Customer order status update', () => sendCustomerStatusUpdate(order, options));
+};
+
+const notifyOrderCancelledByCustomer = (order) => {
+    runSafely('Customer order cancellation update', () => sendCustomerStatusUpdate(order));
+    runSafely('Admin order cancellation alert', () => sendAdminOrderCancelledAlert(order));
 };
 
 module.exports = {
+    getAdminNotificationEmails,
     notifyOrderPlaced,
     notifyOrderStatusChanged,
+    notifyOrderCancelledByCustomer,
+    sendCustomerOrderConfirmation,
+    sendAdminNewOrderAlert,
+    sendCustomerStatusUpdate,
+    sendAdminOrderCancelledAlert,
 };

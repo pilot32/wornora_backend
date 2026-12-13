@@ -62,6 +62,7 @@ jest.mock('../modules/shipping/shipping.service', () => ({
 jest.mock('../modules/notifications/order-notification.service', () => ({
     notifyOrderPlaced: jest.fn(),
     notifyOrderStatusChanged: jest.fn(),
+    notifyOrderCancelledByCustomer: jest.fn(),
 }));
 
 const mongoose = require('mongoose');

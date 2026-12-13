@@ -1,4 +1,7 @@
 const Product = require('../products/products.model');
+const Category = require('../categories/category.model');
+const Subcategory = require('../subcategories/subcategory.model');
+const Coupon = require('../coupons/coupon.model');
 const { getPagination } = require('../../utils/pagination');
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -13,6 +16,8 @@ const getAllProducts = async (req,res)=>{
         const {
             categoryId,
             subcategoryId,
+            category,
+            subcategory,
             search,
             featured,
             inStock,
@@ -33,9 +38,21 @@ const getAllProducts = async (req,res)=>{
 
         if(categoryId){
             filter.categoryId=categoryId;
+        } else if (category) {
+            const matchedCategory = await Category.findOne({ slug: category.toLowerCase(), isActive: true }).select('_id').lean();
+            if (!matchedCategory) {
+                return res.status(200).json({ page, limit, total: 0, totalPages: 0, products: [] });
+            }
+            filter.categoryId = matchedCategory._id;
         }
         if(subcategoryId){
             filter.subcategoryId=subcategoryId;
+        } else if (subcategory) {
+            const matchedSubcategory = await Subcategory.findOne({ slug: subcategory.toLowerCase(), isActive: true }).select('_id').lean();
+            if (!matchedSubcategory) {
+                return res.status(200).json({ page, limit, total: 0, totalPages: 0, products: [] });
+            }
+            filter.subcategoryId = matchedSubcategory._id;
         }
         if(featured !== undefined){
             filter.featured = featured;
@@ -168,9 +185,80 @@ const getProductById = async(req,res)=>{
         });
     }
 }
+const getCustomerCategories = async (req, res) => {
+    try {
+        const categories = await Category.find({ isActive: true })
+            .sort({ createdAt: 1, name: 1 })
+            .select('name slug image')
+            .lean();
+        return res.status(200).json({ categories });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+};
+
+const getCustomerSubcategories = async (req, res) => {
+    try {
+        const { categoryId, category } = req.query;
+        const filter = { isActive: true };
+
+        if (categoryId) {
+            filter.categoryId = categoryId;
+        } else if (category) {
+            const matchedCategory = await Category.findOne({
+                slug: String(category).trim().toLowerCase(),
+                isActive: true,
+            }).select('_id').lean();
+            if (!matchedCategory) {
+                return res.status(200).json({ subcategories: [] });
+            }
+            filter.categoryId = matchedCategory._id;
+        }
+
+        const subcategories = await Subcategory.find(filter)
+            .populate('categoryId', 'name slug')
+            .sort({ name: 1 })
+            .select('name slug image categoryId')
+            .lean();
+        return res.status(200).json({ subcategories });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+};
+
+const getAvailableCoupons = async (req, res) => {
+    try {
+        const now = new Date();
+        const coupons = await Coupon.find({
+            isActive: true,
+            $and: [
+                { $or: [{ startDate: null }, { startDate: { $lte: now } }] },
+                { $or: [{ expiryDate: null }, { expiryDate: { $gte: now } }] },
+                {
+                    $or: [
+                        { usageLimit: null },
+                        { usageLimit: { $exists: false } },
+                        { $expr: { $lt: ['$usedCount', '$usageLimit'] } },
+                    ],
+                },
+            ],
+        })
+            .sort({ createdAt: -1 })
+            .select('code description discountType discountValue minimumCartValue maximumDiscountAmount expiryDate')
+            .lean();
+
+        return res.status(200).json({ coupons });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+};
+
 module.exports = {
     getAllProducts,
     getFeaturedProducts,
     getNewArrivals,
-    getProductById
+    getProductById,
+    getCustomerCategories,
+    getCustomerSubcategories,
+    getAvailableCoupons
 };

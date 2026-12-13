@@ -5,6 +5,7 @@ const validationMiddleware = require('../../middlewares/validation.middleware');
 const {
     getProductReviews,
     getMyReviews,
+    getReviewEligibility,
     createReview,
     updateReview,
     deleteReview
@@ -28,6 +29,13 @@ router.get(
     '/me',
     authMiddleware,
     getMyReviews
+);
+
+router.get(
+    '/eligibility/:productId',
+    authMiddleware,
+    validationMiddleware(productIdParamSchema, 'params'),
+    getReviewEligibility
 );
 
 router.post(

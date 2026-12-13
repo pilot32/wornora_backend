@@ -22,6 +22,7 @@ const ApiError = require('../../utils/apiError');
 const {
     notifyOrderPlaced,
     notifyOrderStatusChanged,
+    notifyOrderCancelledByCustomer,
 } = require('../notifications/order-notification.service');
 
 const getEffectivePrice = (product) => product.discountedPrice ?? product.price;
@@ -159,6 +160,9 @@ const getCheckoutDetails = async (userId, data, paymentMethod) => {
     if (!user) {
         throw new ApiError(404, 'User not found');
     }
+    if (user.isBlocked) {
+        throw new ApiError(403, 'Your account has been suspended. Please contact support.');
+    }
 
     validateCartItems(cart);
 
@@ -229,6 +233,9 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
 
     if (!user) {
         throw new ApiError(404, 'User not found');
+    }
+    if (user.isBlocked) {
+        throw new ApiError(403, 'Your account has been suspended. Please contact support.');
     }
 
     validateCartItems(cart);
@@ -593,6 +600,7 @@ const updateOrderStatusService = async (id, data) => {
     try {
         let updatedOrder;
         let statusChanged = false;
+        let trackingChanged = false;
 
         await session.withTransaction(async () => {
             const order = await Order.findById(id).session(session);
@@ -603,6 +611,8 @@ const updateOrderStatusService = async (id, data) => {
 
             validateStatusTransition(order.orderStatus, data.orderStatus);
             statusChanged = order.orderStatus !== data.orderStatus;
+            const prevTrackingNumber = order.trackingNumber || null;
+            const prevTrackingUrl = order.trackingUrl || null;
 
             if (
                 data.orderStatus === ORDER_STATUS.CANCELLED &&
@@ -644,11 +654,17 @@ const updateOrderStatusService = async (id, data) => {
             }
 
             await order.save({ session });
+            trackingChanged = (
+                (order.trackingNumber || null) !== prevTrackingNumber ||
+                (order.trackingUrl || null) !== prevTrackingUrl
+            );
             updatedOrder = order;
         });
 
-        if (statusChanged) {
-            notifyOrderStatusChanged(updatedOrder);
+        if (statusChanged || trackingChanged) {
+            notifyOrderStatusChanged(updatedOrder, {
+                trackingUpdatedOnly: !statusChanged && trackingChanged,
+            });
         }
 
         return updatedOrder;
@@ -699,7 +715,7 @@ const cancelMyOrderService = async (userId, id, data) => {
             cancelledOrder = order;
         });
 
-        notifyOrderStatusChanged(cancelledOrder);
+        notifyOrderCancelledByCustomer(cancelledOrder);
         return cancelledOrder;
     } finally {
         await session.endSession();

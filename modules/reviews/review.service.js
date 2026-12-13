@@ -172,9 +172,24 @@ const deleteReviewService = async (userId, role, id) => {
     };
 };
 
+const getReviewEligibilityService = async (userId, productId) => {
+    const [verifiedPurchase, existingReview] = await Promise.all([
+        hasDeliveredPurchase(userId, productId),
+        Review.findOne({ userId, productId, isActive: true }).populate('userId', 'name').lean()
+    ]);
+
+    return {
+        hasDeliveredPurchase: verifiedPurchase,
+        eligible: verifiedPurchase && !existingReview,
+        existingReview: existingReview || null
+    };
+};
+
 module.exports = {
+    refreshProductRating,
     getProductReviewsService,
     getMyReviewsService,
+    getReviewEligibilityService,
     createReviewService,
     updateReviewService,
     deleteReviewService

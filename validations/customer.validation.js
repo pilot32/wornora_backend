@@ -11,6 +11,16 @@ const getCustomerProductsSchema = Joi.object({
         .optional(),
     subcategoryId: objectId
         .optional(),
+    category: Joi.string()
+        .trim()
+        .lowercase()
+        .allow('')
+        .optional(),
+    subcategory: Joi.string()
+        .trim()
+        .lowercase()
+        .allow('')
+        .optional(),
     featured: Joi.boolean()
         .optional(),
     inStock: Joi.boolean()

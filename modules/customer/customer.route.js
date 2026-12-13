@@ -7,11 +7,18 @@ const
 {   getAllProducts,
     getFeaturedProducts,
     getNewArrivals,
-    getProductById} = require('./customer.controller');
+    getProductById,
+    getCustomerCategories,
+    getCustomerSubcategories,
+    getAvailableCoupons} = require('./customer.controller');
 const {
     getCustomerProductsSchema,
     customerProductIdSchema
 } = require('../../validations/customer.validation');
+
+router.get('/categories', getCustomerCategories);
+router.get('/subcategories', getCustomerSubcategories);
+router.get('/coupons', getAvailableCoupons);
 
 router.get(
     '/products',

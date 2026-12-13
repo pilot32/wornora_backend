@@ -31,7 +31,7 @@ const paths = {};
 addPaths(paths, '/api/auth', [
     { path: '/request-otp', methods: ['post'], summary: 'Send an email verification code for sign-in or registration' },
     { path: '/verify-otp', methods: ['post'], summary: 'Verify the email OTP and issue a JWT token' },
-    { path: '/profile', methods: ['get'], summary: 'Get the current user profile', secured: true },
+    { path: '/profile', methods: ['get', 'patch'], summary: 'Get or update the current user profile', secured: true },
     { path: '/test-admin', methods: ['post'], summary: 'Check admin access', secured: true }
 ], false, 'Authentication');
 
@@ -60,6 +60,9 @@ addPaths(paths, '/api/products', [
 ], true, 'Products');
 
 addPaths(paths, '/api/customer', [
+    { path: '/categories', methods: ['get'], summary: 'List active storefront categories' },
+    { path: '/subcategories', methods: ['get'], summary: 'List active storefront subcategories' },
+    { path: '/coupons', methods: ['get'], summary: 'List active storefront coupons' },
     { path: '/products', methods: ['get'], summary: 'List customer products' },
     { path: '/products/featured', methods: ['get'], summary: 'List featured products' },
     { path: '/products/new-arrivals', methods: ['get'], summary: 'List new arrivals' },
@@ -113,6 +116,7 @@ addPaths(paths, '/api/orders', [
 addPaths(paths, '/api/reviews', [
     { path: '/product/:productId', methods: ['get'], summary: 'List product reviews' },
     { path: '/me', methods: ['get'], summary: 'List the current user reviews', secured: true },
+    { path: '/eligibility/:productId', methods: ['get'], summary: 'Check review eligibility for a product', secured: true },
     { path: '/', methods: ['post'], summary: 'Create a review', secured: true },
     { path: '/:id', methods: ['patch', 'delete'], summary: 'Update or delete a review', secured: true }
 ], false, 'Reviews');
@@ -133,7 +137,15 @@ addPaths(paths, '/api/payments', [
 ], true, 'Payments');
 
 addPaths(paths, '/api/admin', [
-    { path: '/dashboard', methods: ['get'], summary: 'Get admin dashboard analytics' }
+    { path: '/dashboard', methods: ['get'], summary: 'Get admin dashboard analytics' },
+    { path: '/customers', methods: ['get'], summary: 'List customers for admin' },
+    { path: '/customers/:id', methods: ['get'], summary: 'Get customer details and orders' },
+    { path: '/customers/:id/status', methods: ['patch'], summary: 'Block or unblock a customer' },
+    { path: '/reviews', methods: ['get'], summary: 'List all product reviews for moderation' },
+    { path: '/reviews/:id/status', methods: ['patch'], summary: 'Show or hide a review' },
+    { path: '/reviews/:id', methods: ['delete'], summary: 'Delete a review' },
+    { path: '/inventory/low-stock', methods: ['get'], summary: 'List low-stock and out-of-stock products' },
+    { path: '/inventory/:productId/stock', methods: ['patch'], summary: 'Update product stock quantity' }
 ], true, 'Admin');
 
 const swaggerSpec = swaggerJsdoc({

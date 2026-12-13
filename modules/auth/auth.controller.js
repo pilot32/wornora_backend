@@ -54,6 +54,10 @@ const requestOtp = async (req, res) => {
             user.role = USER_ROLES.ADMIN;
         }
 
+        if (user.isBlocked) {
+            return res.status(403).json({ message: 'Your account has been suspended. Please contact support.' });
+        }
+
         if (user.loginOtpLastSentAt && Date.now() - user.loginOtpLastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
             return res.status(429).json({ message: 'Please wait one minute before requesting another code' });
         }
@@ -90,6 +94,10 @@ const verifyOtp = async (req, res) => {
 
         if (!user || !user.loginOtpHash || !user.loginOtpExpiresAt) {
             return res.status(400).json({ message: 'Request a verification code before signing in' });
+        }
+
+        if (user.isBlocked) {
+            return res.status(403).json({ message: 'Your account has been suspended. Please contact support.' });
         }
 
         if (user.loginOtpExpiresAt.getTime() <= Date.now()) {
@@ -139,6 +147,9 @@ const getProfile = async (req, res) => {
         if (!user) {
             return res.status(404).json({ message: 'User not found' });
         }
+        if (user.isBlocked) {
+            return res.status(403).json({ message: 'Your account has been suspended. Please contact support.' });
+        }
 
         let token;
         if (isWhitelistedAdminEmail(user.email) && user.role !== USER_ROLES.ADMIN) {
@@ -158,10 +169,36 @@ const getProfile = async (req, res) => {
     }
 };
 
+const updateProfile = async (req, res) => {
+    try {
+        const user = await User.findById(req.user.userId);
+        if (!user) {
+            return res.status(404).json({ message: 'User not found' });
+        }
+        if (user.isBlocked) {
+            return res.status(403).json({ message: 'Your account has been suspended. Please contact support.' });
+        }
+
+        user.name = req.body.name;
+        if (req.body.phone !== undefined) {
+            user.phone = req.body.phone;
+        }
+        await user.save();
+
+        return res.status(200).json({
+            message: 'Profile updated successfully',
+            user: user.toJSON(),
+        });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+};
+
 module.exports = {
     getAdminEmails,
     isWhitelistedAdminEmail,
     requestOtp,
     verifyOtp,
     getProfile,
+    updateProfile,
 };

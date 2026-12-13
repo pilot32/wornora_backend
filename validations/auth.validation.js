@@ -12,7 +12,17 @@ const verifyOtpSchema = Joi.object({
     }),
 });
 
+const updateProfileSchema = Joi.object({
+    name: Joi.string().trim().min(2).max(80).required().messages({
+        'string.min': 'Name must be at least 2 characters',
+        'string.max': 'Name cannot exceed 80 characters',
+        'any.required': 'Name is required',
+    }),
+    phone: Joi.string().trim().max(20).allow('').optional(),
+});
+
 module.exports = {
     requestOtpSchema,
     verifyOtpSchema,
+    updateProfileSchema,
 };

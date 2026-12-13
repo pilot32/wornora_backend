@@ -1,8 +1,14 @@
 const Order = require('../order/order.model');
 const Product = require('../products/products.model');
 const User = require('../users/user.models');
+const Address = require('../address/address.model');
+const Review = require('../reviews/review.model');
+const { refreshProductRating } = require('../reviews/review.service');
 const ORDER_STATUS = require('../../constants/order.constants');
 const USER_ROLES = require('../../constants/roles');
+const ApiError = require('../../utils/apiError');
+
+const escapeRegex = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const REVENUE_STATUSES = [ORDER_STATUS.DELIVERED];
 const SALES_STATUSES = [
@@ -109,6 +115,313 @@ const getAdminDashboardService = async () => {
     };
 };
 
+const getDefaultLowStockThreshold = () => {
+    const parsed = Number.parseInt(process.env.LOW_STOCK_THRESHOLD || '5', 10);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : 5;
+};
+
+const getAdminCustomersService = async (query = {}) => {
+    const {
+        page = 1,
+        limit = 20,
+        search = '',
+        status = 'all',
+    } = query;
+
+    const filter = { role: USER_ROLES.USER };
+    if (status === 'blocked') {
+        filter.isBlocked = true;
+    } else if (status === 'active') {
+        filter.isBlocked = { $ne: true };
+    }
+
+    if (search) {
+        const escaped = escapeRegex(search.trim());
+        filter.$or = [
+            { name: { $regex: escaped, $options: 'i' } },
+            { email: { $regex: escaped, $options: 'i' } },
+            { phone: { $regex: escaped, $options: 'i' } },
+        ];
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10));
+    const limitNum = Math.max(1, parseInt(limit, 10));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [users, total] = await Promise.all([
+        User.find(filter)
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(limitNum)
+            .lean(),
+        User.countDocuments(filter),
+    ]);
+
+    const userIds = users.map((u) => u._id);
+    const orderStats = userIds.length
+        ? await Order.aggregate([
+            { $match: { userId: { $in: userIds } } },
+            {
+                $group: {
+                    _id: '$userId',
+                    orderCount: { $sum: 1 },
+                    totalSpent: {
+                        $sum: {
+                            $cond: [{ $ne: ['$orderStatus', ORDER_STATUS.CANCELLED] }, '$grandTotal', 0],
+                        },
+                    },
+                    lastOrderAt: { $max: '$createdAt' },
+                },
+            },
+        ])
+        : [];
+
+    const statsByUser = orderStats.reduce((acc, row) => {
+        acc[String(row._id)] = row;
+        return acc;
+    }, {});
+
+    const customers = users.map((u) => {
+        const stats = statsByUser[String(u._id)];
+        return {
+            ...u,
+            orderCount: stats?.orderCount || 0,
+            totalSpent: stats?.totalSpent || 0,
+            lastOrderAt: stats?.lastOrderAt || null,
+        };
+    });
+
+    const totalPages = Math.ceil(total / limitNum) || 1;
+    return {
+        customers,
+        pagination: {
+            currentPage: pageNum,
+            limit: limitNum,
+            totalItems: total,
+            totalPages,
+            hasNextPage: pageNum < totalPages,
+            hasPrevPage: pageNum > 1,
+        },
+    };
+};
+
+const getAdminCustomerByIdService = async (id) => {
+    const customer = await User.findById(id).lean();
+    if (!customer) {
+        throw new ApiError(404, 'Customer not found');
+    }
+
+    const [addresses, orders] = await Promise.all([
+        Address.find({ userId: id }).sort({ isDefault: -1, updatedAt: -1 }).lean(),
+        Order.find({ userId: id }).sort({ createdAt: -1 }).limit(25).lean(),
+    ]);
+
+    return {
+        customer,
+        addresses,
+        orders,
+    };
+};
+
+const updateAdminCustomerStatusService = async (id, isBlocked, actorUserId) => {
+    if (String(id) === String(actorUserId)) {
+        throw new ApiError(400, 'You cannot suspend your own account');
+    }
+
+    const user = await User.findById(id);
+    if (!user) {
+        throw new ApiError(404, 'Customer not found');
+    }
+    if (user.role === USER_ROLES.ADMIN) {
+        throw new ApiError(400, 'Cannot suspend an admin account');
+    }
+
+    user.isBlocked = Boolean(isBlocked);
+    await user.save();
+    return user.toJSON();
+};
+
+const getAdminReviewsService = async (query = {}) => {
+    const {
+        page = 1,
+        limit = 20,
+        isActive,
+        rating,
+        productId,
+        search = '',
+    } = query;
+
+    const filter = {};
+    if (isActive !== undefined) {
+        filter.isActive = isActive === true || isActive === 'true';
+    }
+    if (rating !== undefined) {
+        filter.rating = Number(rating);
+    }
+    if (productId) {
+        filter.productId = productId;
+    }
+    if (search) {
+        const escaped = escapeRegex(search.trim());
+        const matchedProducts = await Product.find({
+            name: { $regex: escaped, $options: 'i' },
+        }).select('_id').lean();
+        const matchedUsers = await User.find({
+            $or: [
+                { name: { $regex: escaped, $options: 'i' } },
+                { email: { $regex: escaped, $options: 'i' } },
+            ],
+        }).select('_id').lean();
+        filter.$or = [
+            { title: { $regex: escaped, $options: 'i' } },
+            { comment: { $regex: escaped, $options: 'i' } },
+            ...(matchedProducts.length ? [{ productId: { $in: matchedProducts.map((p) => p._id) } }] : []),
+            ...(matchedUsers.length ? [{ userId: { $in: matchedUsers.map((u) => u._id) } }] : []),
+        ];
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10));
+    const limitNum = Math.max(1, parseInt(limit, 10));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [reviews, total] = await Promise.all([
+        Review.find(filter)
+            .populate('userId', 'name email')
+            .populate('productId', 'name slug images')
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(limitNum)
+            .lean(),
+        Review.countDocuments(filter),
+    ]);
+
+    const totalPages = Math.ceil(total / limitNum) || 1;
+    return {
+        reviews,
+        pagination: {
+            currentPage: pageNum,
+            limit: limitNum,
+            totalItems: total,
+            totalPages,
+            hasNextPage: pageNum < totalPages,
+            hasPrevPage: pageNum > 1,
+        },
+    };
+};
+
+const updateAdminReviewStatusService = async (id, isActive) => {
+    const review = await Review.findByIdAndUpdate(
+        id,
+        { isActive: Boolean(isActive) },
+        { new: true }
+    )
+        .populate('userId', 'name email')
+        .populate('productId', 'name slug images');
+
+    if (!review) {
+        throw new ApiError(404, 'Review not found');
+    }
+
+    await refreshProductRating(review.productId._id || review.productId);
+    return review;
+};
+
+const deleteAdminReviewService = async (id) => {
+    const review = await Review.findByIdAndDelete(id);
+    if (!review) {
+        throw new ApiError(404, 'Review not found');
+    }
+
+    await refreshProductRating(review.productId);
+    return { id: review._id, productId: review.productId };
+};
+
+const getAdminLowStockInventoryService = async (query = {}) => {
+    const threshold = query.threshold !== undefined
+        ? Number.parseInt(query.threshold, 10)
+        : getDefaultLowStockThreshold();
+    const {
+        filter: stockFilter = 'low',
+        search = '',
+        page = 1,
+        limit = 20,
+    } = query;
+
+    const filter = {};
+    if (stockFilter === 'out') {
+        filter.stock = 0;
+    } else if (stockFilter === 'low') {
+        filter.stock = { $lte: threshold };
+    }
+
+    if (search) {
+        const escaped = escapeRegex(search.trim());
+        filter.$or = [
+            { name: { $regex: escaped, $options: 'i' } },
+            { style: { $regex: escaped, $options: 'i' } },
+        ];
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10));
+    const limitNum = Math.max(1, parseInt(limit, 10));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [products, total, outOfStockCount, lowStockCount] = await Promise.all([
+        Product.find(filter)
+            .populate('categoryId', 'name')
+            .populate('subcategoryId', 'name')
+            .sort({ stock: 1, updatedAt: -1 })
+            .skip(skip)
+            .limit(limitNum)
+            .lean(),
+        Product.countDocuments(filter),
+        Product.countDocuments({ stock: 0 }),
+        Product.countDocuments({ stock: { $gt: 0, $lte: threshold } }),
+    ]);
+
+    const totalPages = Math.ceil(total / limitNum) || 1;
+    return {
+        threshold,
+        summary: {
+            outOfStockCount,
+            lowStockCount,
+        },
+        products,
+        pagination: {
+            currentPage: pageNum,
+            limit: limitNum,
+            totalItems: total,
+            totalPages,
+            hasNextPage: pageNum < totalPages,
+            hasPrevPage: pageNum > 1,
+        },
+    };
+};
+
+const updateAdminInventoryStockService = async (productId, stock) => {
+    const product = await Product.findByIdAndUpdate(
+        productId,
+        { stock },
+        { new: true, runValidators: true }
+    )
+        .populate('categoryId', 'name')
+        .populate('subcategoryId', 'name');
+
+    if (!product) {
+        throw new ApiError(404, 'Product not found');
+    }
+
+    return product;
+};
+
 module.exports = {
     getAdminDashboardService,
+    getAdminCustomersService,
+    getAdminCustomerByIdService,
+    updateAdminCustomerStatusService,
+    getAdminReviewsService,
+    updateAdminReviewStatusService,
+    deleteAdminReviewService,
+    getAdminLowStockInventoryService,
+    updateAdminInventoryStockService,
 };

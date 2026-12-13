@@ -42,7 +42,7 @@ const updateHeroSlide = asyncHandler(async (req, res) => {
         req.body,
         { new: true, runValidators: true }
     );
-    if (!slide) throw new ApiError('Hero slide not found', 404);
+    if (!slide) throw new ApiError(404, 'Hero slide not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Hero slide updated successfully', slide)
@@ -59,7 +59,7 @@ const updateHeroSlideStatus = asyncHandler(async (req, res) => {
         { isActive },
         { new: true }
     );
-    if (!slide) throw new ApiError('Hero slide not found', 404);
+    if (!slide) throw new ApiError(404, 'Hero slide not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Hero slide status updated successfully', slide)
@@ -71,7 +71,7 @@ const updateHeroSlideStatus = asyncHandler(async (req, res) => {
  */
 const deleteHeroSlide = asyncHandler(async (req, res) => {
     const slide = await HeroSlide.findByIdAndDelete(req.params.id);
-    if (!slide) throw new ApiError('Hero slide not found', 404);
+    if (!slide) throw new ApiError(404, 'Hero slide not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Hero slide deleted successfully')
@@ -114,7 +114,7 @@ const updatePromoBanner = asyncHandler(async (req, res) => {
         req.body,
         { new: true, runValidators: true }
     );
-    if (!banner) throw new ApiError('Promotional banner not found', 404);
+    if (!banner) throw new ApiError(404, 'Promotional banner not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Promotional banner updated successfully', banner)
@@ -131,7 +131,7 @@ const updatePromoBannerStatus = asyncHandler(async (req, res) => {
         { isActive },
         { new: true }
     );
-    if (!banner) throw new ApiError('Promotional banner not found', 404);
+    if (!banner) throw new ApiError(404, 'Promotional banner not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Promotional banner status updated successfully', banner)
@@ -143,7 +143,7 @@ const updatePromoBannerStatus = asyncHandler(async (req, res) => {
  */
 const deletePromoBanner = asyncHandler(async (req, res) => {
     const banner = await PromoBanner.findByIdAndDelete(req.params.id);
-    if (!banner) throw new ApiError('Promotional banner not found', 404);
+    if (!banner) throw new ApiError(404, 'Promotional banner not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Promotional banner deleted successfully')
@@ -173,7 +173,7 @@ const getCategoryTiles = asyncHandler(async (req, res) => {
 const createCategoryTile = asyncHandler(async (req, res) => {
     const existingTile = await CategoryTile.findOne({ slug: req.body.slug });
     if (existingTile) {
-        throw new ApiError('A category tile with this slug already exists', 400);
+        throw new ApiError(400, 'A category tile with this slug already exists');
     }
 
     const tile = await CategoryTile.create(req.body);
@@ -193,7 +193,7 @@ const updateCategoryTile = asyncHandler(async (req, res) => {
             slug: req.body.slug,
         });
         if (existingTile) {
-            throw new ApiError('A category tile with this slug already exists', 400);
+            throw new ApiError(400, 'A category tile with this slug already exists');
         }
     }
 
@@ -202,7 +202,7 @@ const updateCategoryTile = asyncHandler(async (req, res) => {
         req.body,
         { new: true, runValidators: true }
     );
-    if (!tile) throw new ApiError('Category tile not found', 404);
+    if (!tile) throw new ApiError(404, 'Category tile not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Category tile updated successfully', tile)
@@ -219,7 +219,7 @@ const updateCategoryTileStatus = asyncHandler(async (req, res) => {
         { isActive },
         { new: true }
     );
-    if (!tile) throw new ApiError('Category tile not found', 404);
+    if (!tile) throw new ApiError(404, 'Category tile not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Category tile status updated successfully', tile)
@@ -231,7 +231,7 @@ const updateCategoryTileStatus = asyncHandler(async (req, res) => {
  */
 const deleteCategoryTile = asyncHandler(async (req, res) => {
     const tile = await CategoryTile.findByIdAndDelete(req.params.id);
-    if (!tile) throw new ApiError('Category tile not found', 404);
+    if (!tile) throw new ApiError(404, 'Category tile not found');
 
     res.status(200).json(
         new ApiResponse(200, 'Category tile deleted successfully')

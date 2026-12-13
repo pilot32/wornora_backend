@@ -1,6 +1,6 @@
 require('dotenv').config();
 
-const bcrypt = require('bcrypt');
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const request = require('supertest');
 const app = require('../app');
@@ -18,8 +18,8 @@ const Order = require('../modules/order/order.model');
 // application's database URI: a missing test setting must fail safely.
 const mongoUri = process.env.MONGO_TEST_URI;
 const marker = `SMOKE-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-const customerPassword = 'SmokeCustomer123!';
-const adminPassword = 'SmokeAdmin123!';
+const otpCode = '123456';
+
 
 let customer;
 let admin;
@@ -31,6 +31,8 @@ let productId;
 let addressId;
 let couponCode;
 let firstOrderId;
+let randomIntSpy;
+let previousEmailProvider;
 
 const auth = (token) => ({ Authorization: `Bearer ${token}` });
 
@@ -63,11 +65,21 @@ beforeAll(async () => {
         throw new Error('Full API smoke tests require MONGO_TEST_URI. Refusing to use MONGO_DB_URI.');
     }
 
+    previousEmailProvider = process.env.EMAIL_PROVIDER;
+    process.env.EMAIL_PROVIDER = 'console';
+    randomIntSpy = jest.spyOn(crypto, 'randomInt').mockReturnValue(Number(otpCode));
+
     await mongoose.connect(mongoUri);
     await cleanup();
 }, 30000);
 
 afterAll(async () => {
+    randomIntSpy?.mockRestore();
+    if (previousEmailProvider === undefined) {
+        delete process.env.EMAIL_PROVIDER;
+    } else {
+        process.env.EMAIL_PROVIDER = previousEmailProvider;
+    }
     if (mongoose.connection.readyState === 1) {
         await cleanup();
         await mongoose.disconnect();
@@ -80,13 +92,13 @@ describe('e-commerce API smoke flow', () => {
         const adminEmail = `${marker.toLowerCase()}-admin@example.com`;
 
         let response = await request(app)
-            .post('/api/auth/register')
-            .send({ name: `${marker} Customer`, email: customerEmail, password: customerPassword });
+            .post('/api/auth/request-otp')
+            .send({ name: `${marker} Customer`, email: customerEmail });
         expect(response.status).toBe(200);
 
         response = await request(app)
-            .post('/api/auth/login')
-            .send({ email: customerEmail, password: customerPassword });
+            .post('/api/auth/verify-otp')
+            .send({ email: customerEmail, code: otpCode });
         expect(response.status).toBe(200);
         expect(response.body.token).toEqual(expect.any(String));
         customerToken = response.body.token;
@@ -96,13 +108,18 @@ describe('e-commerce API smoke flow', () => {
         admin = await User.create({
             name: `${marker} Admin`,
             email: adminEmail,
-            password: await bcrypt.hash(adminPassword, 10),
+            // Passwordless email OTP user
             role: 'ADMIN'
         });
 
         response = await request(app)
-            .post('/api/auth/login')
-            .send({ email: adminEmail, password: adminPassword });
+            .post("/api/auth/request-otp")
+            .send({ email: adminEmail });
+        expect(response.status).toBe(200);
+
+        response = await request(app)
+            .post('/api/auth/verify-otp')
+            .send({ email: adminEmail, code: otpCode });
         expect(response.status).toBe(200);
         expect(response.body.token).toEqual(expect.any(String));
         adminToken = response.body.token;

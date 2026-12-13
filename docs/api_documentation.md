@@ -76,65 +76,73 @@ Users can have one of two roles:
 
 ## 1. Authentication API (`/api/auth`)
 
-Endpoints for register, login, and profile retrieval.
+Endpoints for passwordless email OTP authentication and profile retrieval.
 
-### Register User
-*   **Path:** `POST /register`
+### Request Email OTP
+*   **Path:** `POST /request-otp`
 *   **Access:** Public
 *   **Request Body:**
-    *   `name` (string, min: 2, max: 50, required)
     *   `email` (string, valid email, required)
-    *   `password` (string, required)
+    *   `name` (string, min: 2, max: 80, required only when creating a new account)
 
-**Example Request:**
+**Example Request (Existing User):**
+```json
+{
+  "email": "jane@example.com"
+}
+```
+
+**Example Request (New User):**
 ```json
 {
   "name": "Jane Doe",
-  "email": "jane@example.com",
-  "password": "securepassword123"
+  "email": "jane@example.com"
 }
 ```
 
 **Example Response (200 OK):**
 ```json
 {
-  "message": "User succesfully created"
+  "message": "Verification code sent to your email",
+  "expiresInSeconds": 600
 }
 ```
 
 **Example Error Response (400 Bad Request):**
 ```json
 {
-  "message": "User with this email already exists"
+  "message": "name is required when creating a new account",
+  "requiresName": true
 }
 ```
 
 ---
 
-### Login User
-*   **Path:** `POST /login`
+### Verify Email OTP
+*   **Path:** `POST /verify-otp`
 *   **Access:** Public
 *   **Request Body:**
     *   `email` (string, valid email, required)
-    *   `password` (string, required)
+    *   `code` (string, 6-digit numeric code, required)
 
 **Example Request:**
 ```json
 {
   "email": "jane@example.com",
-  "password": "securepassword123"
+  "code": "123456"
 }
 ```
 
 **Example Response (200 OK):**
 ```json
 {
-  "message": "Login Succesful",
+  "message": "Email verified successfully",
   "user": {
     "_id": "648ef11b1b01c34a2e5d1a5b",
     "name": "Jane Doe",
     "email": "jane@example.com",
-    "role": "CUSTOMER"
+    "emailVerified": true,
+    "role": "USER"
   },
   "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
 }
@@ -143,7 +151,7 @@ Endpoints for register, login, and profile retrieval.
 **Example Error Response (400 Bad Request):**
 ```json
 {
-  "message": "User not found"
+  "message": "Incorrect verification code"
 }
 ```
 

@@ -1,77 +1,141 @@
-const User = require('../users/user.models');
-const jwt = require('jsonwebtoken');
 const bcrypt = require('bcrypt');
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+const User = require('../users/user.models');
+const USER_ROLES = require('../../constants/roles');
+const { sendOtpEmail } = require('./otp-email.service');
 
-const register = async(req,res)=>{
-    try{    
-        const {name,email,password}=req.body;
-        const existingUser = await User.findOne({email: email});
-        if(existingUser){
-            return res
-            .status(400)
-            .json({
-                "message":"User with this email already exists"
-            });    
-        }
-        const hashedPassword = await bcrypt.hash(password,10);
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
 
-        const user = await User.create({
-            name: name,
-            email: email,
-            password: hashedPassword,
-            
-        });
-        res.status(200)
-        .json({"message":"User succesfully created"});
-    }
-    catch(err){
-        res.status(500)
-        .json({message: err.message});
-    }
-}
-//function for loggin in the user
+const getAdminEmails = () => (process.env.ADMIN_EMAILS || '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
 
+const isWhitelistedAdminEmail = (email) => (
+    getAdminEmails().includes((email || '').trim().toLowerCase())
+);
 
-const login = async(req, res)=>{
-    try{
-    const{email,password}=req.body;
-    const user = await User.findOne({email: email}).select('+password');
-    if(!user){
-        return res
-        .status(400)
-        .json({"message": "User not found"});
-    }
-    const isPasswordMatch = await bcrypt
-    .compare(password,user.password);
-    if(!isPasswordMatch){
-        return res
-        .status(400)
-        .json({"message": "Icncorrect password"});
-    }
-    const token = jwt.sign(
-        {userId: user._id,
-        role: user.role,
-    },
+const createToken = (user) => jwt.sign(
+    { userId: user._id, role: user.role },
     process.env.JWT_SECRET,
-    {
-        expiresIn: '7d',
+    { expiresIn: '7d' }
+);
+
+const clearOtp = (user) => {
+    user.loginOtpHash = undefined;
+    user.loginOtpExpiresAt = undefined;
+    user.loginOtpAttempts = 0;
+    user.loginOtpLastSentAt = undefined;
+};
+
+const requestOtp = async (req, res) => {
+    try {
+        const { email, name } = req.body;
+        const shouldBeAdmin = isWhitelistedAdminEmail(email);
+        let user = await User.findOne({ email }).select('+loginOtpHash +loginOtpExpiresAt +loginOtpAttempts +loginOtpLastSentAt');
+
+        if (!user) {
+            if (!name) {
+                return res.status(400).json({
+                    message: 'name is required when creating a new account',
+                    requiresName: true,
+                });
+            }
+
+            user = await User.create({
+                name,
+                email,
+                role: shouldBeAdmin ? USER_ROLES.ADMIN : USER_ROLES.USER,
+            });
+        } else if (shouldBeAdmin && user.role !== USER_ROLES.ADMIN) {
+            user.role = USER_ROLES.ADMIN;
+        }
+
+        if (user.loginOtpLastSentAt && Date.now() - user.loginOtpLastSentAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+            return res.status(429).json({ message: 'Please wait one minute before requesting another code' });
+        }
+
+        const code = crypto.randomInt(100000, 1000000).toString();
+        user.loginOtpHash = await bcrypt.hash(code, 10);
+        user.loginOtpExpiresAt = new Date(Date.now() + OTP_EXPIRY_MS);
+        user.loginOtpAttempts = 0;
+        user.loginOtpLastSentAt = new Date();
+        await user.save();
+
+        try {
+            await sendOtpEmail({ to: user.email, code });
+        } catch (emailError) {
+            clearOtp(user);
+            await user.save();
+            console.error('Unable to send email OTP:', emailError.message);
+            return res.status(503).json({ message: 'Unable to send a verification code right now' });
+        }
+
+        return res.status(200).json({
+            message: 'Verification code sent to your email',
+            expiresInSeconds: OTP_EXPIRY_MS / 1000,
+        });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
     }
-    );
-    res.status(200)
-    .json({"message":"Login Succesful",user: user.toJSON(),token});
-}
-catch(err){
-    res.status(500)
-    .json({message: err.message});  
+};
 
+const verifyOtp = async (req, res) => {
+    try {
+        const { email, code } = req.body;
+        const user = await User.findOne({ email }).select('+loginOtpHash +loginOtpExpiresAt +loginOtpAttempts +loginOtpLastSentAt');
 
+        if (!user || !user.loginOtpHash || !user.loginOtpExpiresAt) {
+            return res.status(400).json({ message: 'Request a verification code before signing in' });
+        }
 
-}
+        if (user.loginOtpExpiresAt.getTime() <= Date.now()) {
+            clearOtp(user);
+            await user.save();
+            return res.status(400).json({ message: 'Verification code has expired. Request a new code.' });
+        }
 
-}
+        if (user.loginOtpAttempts >= MAX_OTP_ATTEMPTS) {
+            clearOtp(user);
+            await user.save();
+            return res.status(429).json({ message: 'Too many incorrect attempts. Request a new code.' });
+        }
 
+        const matches = await bcrypt.compare(code, user.loginOtpHash);
+        if (!matches) {
+            user.loginOtpAttempts += 1;
+            if (user.loginOtpAttempts >= MAX_OTP_ATTEMPTS) {
+                clearOtp(user);
+                await user.save();
+                return res.status(429).json({ message: 'Too many incorrect attempts. Request a new code.' });
+            }
+            await user.save();
+            return res.status(400).json({ message: 'Incorrect verification code' });
+        }
+
+        if (isWhitelistedAdminEmail(user.email) && user.role !== USER_ROLES.ADMIN) {
+            user.role = USER_ROLES.ADMIN;
+        }
+        user.emailVerified = true;
+        clearOtp(user);
+        await user.save();
+
+        return res.status(200).json({
+            message: 'Email verified successfully',
+            user: user.toJSON(),
+            token: createToken(user),
+        });
+    } catch (err) {
+        return res.status(500).json({ message: err.message });
+    }
+};
 
 module.exports = {
-    register,
-    login,
-}
+    getAdminEmails,
+    isWhitelistedAdminEmail,
+    requestOtp,
+    verifyOtp,
+};

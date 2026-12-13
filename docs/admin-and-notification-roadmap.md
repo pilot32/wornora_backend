@@ -37,7 +37,7 @@ The remaining work should be completed in this order so the project can move saf
 - Verify category, subcategory, and product management.
 - Verify product image upload with real product photos.
 - Verify admin order list and order status updates.
-- Verify admin order detail once implemented.
+- Done: verify admin order detail page once implemented; order rows now open the detail page for inspection and updates.
 - Verify coupon, customer, review, inventory, return/refund, and dashboard modules as they are completed.
 
 ### 4. QA environment testing
@@ -436,7 +436,7 @@ Needed UI:
 
 ### 8. Product attributes and variant UI
 
-The admin product form should support more than a single description and image group.
+Status: basic admin product attributes are done. Product rows now open the edit form directly on click, and the form supports style/type, material, colors, sizes, tags, and care instructions. Full variant image groups remain pending.
 
 Needed UI:
 
@@ -638,4 +638,5 @@ Role: ADMIN
 ```
 
 These credentials are for QA/admin-flow testing. Rotate or remove this password before handing the project over for production use.
+
 

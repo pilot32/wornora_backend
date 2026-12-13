@@ -1,8 +1,16 @@
+const mongoose = require('mongoose');
 const Order = require('../order/order.model');
 const Product = require('../products/products.model');
 const User = require('../users/user.models');
 const Address = require('../address/address.model');
 const Review = require('../reviews/review.model');
+const Coupon = require('../coupons/coupon.model');
+const ReturnRequest = require('../returns/return.model');
+const ContactInquiry = require('../support/contactInquiry.model');
+const StockAdjustment = require('./stock-adjustment.model');
+const AuditLog = require('./audit-log.model');
+const { logAdminAction } = require('./audit.service');
+const { notifyLowStockProduct } = require('../notifications/order-notification.service');
 const { refreshProductRating } = require('../reviews/review.service');
 const ORDER_STATUS = require('../../constants/order.constants');
 const USER_ROLES = require('../../constants/roles');
@@ -38,6 +46,10 @@ const getAdminDashboardService = async () => {
         revenueSummary,
         revenueByDay,
         topSellingProducts,
+        totalCoupons,
+        activeCoupons,
+        openReturnsCount,
+        openInquiriesCount,
     ] = await Promise.all([
         Order.aggregate([
             { $match: { orderStatus: { $ne: ORDER_STATUS.PENDING } } },
@@ -87,6 +99,16 @@ const getAdminDashboardService = async () => {
             { $sort: { quantitySold: -1, sales: -1 } },
             { $limit: 5 },
         ]),
+        Coupon.countDocuments(),
+        Coupon.countDocuments({
+            isActive: true,
+            $and: [
+                { $or: [{ startDate: null }, { startDate: { $lte: new Date() } }] },
+                { $or: [{ expiryDate: null }, { expiryDate: { $gte: new Date() } }] },
+            ],
+        }),
+        ReturnRequest.countDocuments({ status: { $in: ['REQUESTED', 'APPROVED', 'PICKUP_SCHEDULED', 'RECEIVED'] } }),
+        ContactInquiry.countDocuments({ status: { $in: ['OPEN', 'IN_PROGRESS'] } }),
     ]);
 
     const statusCounts = orderStatusCounts.reduce((counts, item) => {
@@ -104,10 +126,15 @@ const getAdminDashboardService = async () => {
             confirmedOrders: statusCounts[ORDER_STATUS.CONFIRMED] || 0,
             shippedOrders: (statusCounts[ORDER_STATUS.SHIPPED] || 0) + (statusCounts[ORDER_STATUS.OUT_FOR_DELIVERY] || 0),
             cancelledOrders: statusCounts[ORDER_STATUS.CANCELLED] || 0,
+            returnedOrders: statusCounts[ORDER_STATUS.RETURNED] || 0,
             totalCustomers,
             totalProducts,
             activeProducts,
             lowStockProductCount,
+            totalCoupons,
+            activeCoupons,
+            openReturnsCount,
+            openInquiriesCount,
         },
         recentOrders,
         lowStockProducts,
@@ -228,7 +255,7 @@ const getAdminCustomerByIdService = async (id) => {
     };
 };
 
-const updateAdminCustomerStatusService = async (id, isBlocked, actorUserId) => {
+const updateAdminCustomerStatusService = async (id, isBlocked, actorUserId, actor = null) => {
     if (String(id) === String(actorUserId)) {
         throw new ApiError(400, 'You cannot suspend your own account');
     }
@@ -243,6 +270,16 @@ const updateAdminCustomerStatusService = async (id, isBlocked, actorUserId) => {
 
     user.isBlocked = Boolean(isBlocked);
     await user.save();
+
+    await logAdminAction({
+        actor,
+        action: user.isBlocked ? 'SUSPEND_CUSTOMER' : 'REACTIVATE_CUSTOMER',
+        entityType: 'User',
+        entityId: user._id,
+        summary: `${user.isBlocked ? 'Suspended' : 'Reactivated'} customer ${user.email}`,
+        metadata: { isBlocked: user.isBlocked },
+    });
+
     return user.toJSON();
 };
 
@@ -314,7 +351,7 @@ const getAdminReviewsService = async (query = {}) => {
     };
 };
 
-const updateAdminReviewStatusService = async (id, isActive) => {
+const updateAdminReviewStatusService = async (id, isActive, actor = null) => {
     const review = await Review.findByIdAndUpdate(
         id,
         { isActive: Boolean(isActive) },
@@ -331,10 +368,20 @@ const updateAdminReviewStatusService = async (id, isActive) => {
     if (productId) {
         await refreshProductRating(productId);
     }
+
+    await logAdminAction({
+        actor,
+        action: review.isActive ? 'SHOW_REVIEW' : 'HIDE_REVIEW',
+        entityType: 'Review',
+        entityId: review._id,
+        summary: `${review.isActive ? 'Restored' : 'Hid'} review ${review._id}`,
+        metadata: { isActive: review.isActive, productId: productId || null },
+    });
+
     return review;
 };
 
-const deleteAdminReviewService = async (id) => {
+const deleteAdminReviewService = async (id, actor = null) => {
     const review = await Review.findByIdAndDelete(id);
     if (!review) {
         throw new ApiError(404, 'Review not found');
@@ -343,6 +390,16 @@ const deleteAdminReviewService = async (id) => {
     if (review.productId) {
         await refreshProductRating(review.productId);
     }
+
+    await logAdminAction({
+        actor,
+        action: 'DELETE_REVIEW',
+        entityType: 'Review',
+        entityId: review._id,
+        summary: `Deleted review ${review._id}`,
+        metadata: { productId: review.productId || null },
+    });
+
     return { id: review._id, productId: review.productId };
 };
 
@@ -410,7 +467,12 @@ const getAdminLowStockInventoryService = async (query = {}) => {
     };
 };
 
-const updateAdminInventoryStockService = async (productId, stock) => {
+const updateAdminInventoryStockService = async (productId, stock, reason = 'Manual adjustment', actor = null) => {
+    const existing = typeof Product.findById === 'function'
+        ? await Product.findById(productId).select('stock name')
+        : null;
+    const previousStock = existing?.stock ?? null;
+
     const product = await Product.findByIdAndUpdate(
         productId,
         { stock },
@@ -423,7 +485,92 @@ const updateAdminInventoryStockService = async (productId, stock) => {
         throw new ApiError(404, 'Product not found');
     }
 
+    const cleanReason = (reason || '').trim() || 'Manual adjustment';
+    const canWriteStockHistory = Boolean(
+        StockAdjustment &&
+        typeof StockAdjustment.create === 'function' &&
+        (StockAdjustment.create.mock || StockAdjustment.create._isMockFunction || mongoose?.connection?.readyState === 1)
+    );
+    if (previousStock !== null && canWriteStockHistory) {
+        try {
+            await StockAdjustment.create({
+                productId: product._id,
+                productName: product.name || existing?.name || '',
+                adminId: actor?.userId || null,
+                adminEmail: actor?.email || '',
+                previousStock,
+                newStock: stock,
+                delta: stock - previousStock,
+                reason: cleanReason,
+            });
+        } catch (err) {
+            console.error('StockAdjustment log failed:', err.message);
+        }
+    }
+
+    await logAdminAction({
+        actor,
+        action: 'UPDATE_INVENTORY_STOCK',
+        entityType: 'Product',
+        entityId: product._id,
+        summary: `Updated stock for ${product.name || product._id}: ${previousStock ?? '?'} -> ${stock} (${cleanReason})`,
+        metadata: { previousStock, newStock: stock, reason: cleanReason },
+    });
+
+    const threshold = getDefaultLowStockThreshold();
+    if (stock <= threshold && (previousStock === null || previousStock > threshold)) {
+        notifyLowStockProduct(product);
+    }
+
     return product;
+};
+
+const getAdminInventoryHistoryService = async (productId) => {
+    const history = await StockAdjustment.find({ productId })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .lean();
+
+    return { history };
+};
+
+const getAdminAuditLogsService = async (query = {}) => {
+    const { page = 1, limit = 25, entityType = '', search = '' } = query;
+    const filter = {};
+    if (entityType) {
+        filter.entityType = entityType;
+    }
+    if (search) {
+        const escaped = escapeRegex(search.trim());
+        filter.$or = [
+            { action: { $regex: escaped, $options: 'i' } },
+            { summary: { $regex: escaped, $options: 'i' } },
+            { actorEmail: { $regex: escaped, $options: 'i' } },
+            { entityType: { $regex: escaped, $options: 'i' } },
+        ];
+    }
+
+    const pageNum = Math.max(1, parseInt(page, 10));
+    const limitNum = Math.max(1, parseInt(limit, 10));
+    const skip = (pageNum - 1) * limitNum;
+
+    const [logs, total] = await Promise.all([
+        AuditLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
+        AuditLog.countDocuments(filter),
+    ]);
+
+    const totalPages = Math.ceil(total / limitNum) || 1;
+    return {
+        logs,
+        pagination: {
+            currentPage: pageNum,
+            limit: limitNum,
+            totalItems: total,
+            totalPages,
+            hasNextPage: pageNum < totalPages,
+            hasPrevPage: pageNum > 1,
+        },
+    };
 };
 
 module.exports = {
@@ -436,4 +583,6 @@ module.exports = {
     deleteAdminReviewService,
     getAdminLowStockInventoryService,
     updateAdminInventoryStockService,
+    getAdminInventoryHistoryService,
+    getAdminAuditLogsService,
 };

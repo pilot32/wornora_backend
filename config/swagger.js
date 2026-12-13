@@ -63,6 +63,7 @@ addPaths(paths, '/api/customer', [
     { path: '/categories', methods: ['get'], summary: 'List active storefront categories' },
     { path: '/subcategories', methods: ['get'], summary: 'List active storefront subcategories' },
     { path: '/coupons', methods: ['get'], summary: 'List active storefront coupons' },
+    { path: '/coupons/validate', methods: ['post'], summary: 'Preview and validate a coupon against a cart subtotal' },
     { path: '/products', methods: ['get'], summary: 'List customer products' },
     { path: '/products/featured', methods: ['get'], summary: 'List featured products' },
     { path: '/products/new-arrivals', methods: ['get'], summary: 'List new arrivals' },
@@ -107,9 +108,13 @@ addPaths(paths, '/api/home', [
 
 addPaths(paths, '/api/orders', [
     { path: '/', methods: ['get', 'post'], summary: 'List or create orders' },
+    { path: '/track', methods: ['post'], summary: 'Publicly track an order with order number and contact', secured: false },
+    { path: '/returns/me', methods: ['get'], summary: 'List the current user return requests' },
     { path: '/me', methods: ['get'], summary: 'List the current user orders' },
     { path: '/:id', methods: ['get'], summary: 'Get an order' },
     { path: '/:id/status', methods: ['patch'], summary: 'Update order status' },
+    { path: '/:id/payment-status', methods: ['patch'], summary: 'Update order payment status (Admin)' },
+    { path: '/:id/returns', methods: ['post'], summary: 'Submit a return or exchange request for a delivered order' },
     { path: '/:id/cancel', methods: ['patch'], summary: 'Cancel an order' }
 ], true, 'Orders');
 
@@ -146,8 +151,21 @@ addPaths(paths, '/api/admin', [
     { path: '/reviews/:id/status', methods: ['patch'], summary: 'Show or hide a review' },
     { path: '/reviews/:id', methods: ['delete'], summary: 'Delete a review' },
     { path: '/inventory/low-stock', methods: ['get'], summary: 'List low-stock and out-of-stock products' },
-    { path: '/inventory/:productId/stock', methods: ['patch'], summary: 'Update product stock quantity' }
+    { path: '/inventory/:productId/stock', methods: ['patch'], summary: 'Update product stock quantity' },
+    { path: '/inventory/:productId/history', methods: ['get'], summary: 'Get stock adjustment history for a product' },
+    { path: '/returns', methods: ['get'], summary: 'List customer return requests' },
+    { path: '/returns/:id/status', methods: ['patch'], summary: 'Approve, reject, receive, or refund a return request' },
+    { path: '/inquiries', methods: ['get'], summary: 'List customer contact inquiries' },
+    { path: '/inquiries/:id', methods: ['patch'], summary: 'Update inquiry status and internal note' },
+    { path: '/newsletter', methods: ['get'], summary: 'List newsletter subscribers' },
+    { path: '/audit-logs', methods: ['get'], summary: 'List admin audit logs' }
 ], true, 'Admin');
+
+addPaths(paths, '/api', [
+    { path: '/contact', methods: ['post'], summary: 'Submit a customer contact inquiry' },
+    { path: '/newsletter/subscribe', methods: ['post'], summary: 'Subscribe to the Wornora newsletter' },
+    { path: '/newsletter/unsubscribe', methods: ['post'], summary: 'Unsubscribe from the Wornora newsletter' }
+], false, 'Support & Newsletter');
 
 const swaggerSpec = swaggerJsdoc({
     definition: {

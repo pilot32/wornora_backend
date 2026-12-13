@@ -70,8 +70,67 @@ const createCouponService = async (data) => {
     return coupon;
 };
 
-const getAllCouponsService = async () => {
-    const coupons = await Coupon.find().sort({ createdAt: -1 });
+const escapeRegex = (value) => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const getAllCouponsService = async (query = {}) => {
+    const { status = 'all', search = '', page, limit } = query;
+    const now = new Date();
+    const filter = {};
+    const andConditions = [];
+
+    if (search) {
+        const escaped = escapeRegex(search.trim());
+        andConditions.push({
+            $or: [
+                { code: { $regex: escaped, $options: 'i' } },
+                { description: { $regex: escaped, $options: 'i' } },
+            ],
+        });
+    }
+
+    if (status === 'active') {
+        andConditions.push(
+            { isActive: true },
+            { $or: [{ startDate: null }, { startDate: { $lte: now } }] },
+            { $or: [{ expiryDate: null }, { expiryDate: { $gte: now } }] }
+        );
+    } else if (status === 'inactive') {
+        andConditions.push({ isActive: false });
+    } else if (status === 'expired') {
+        andConditions.push({ expiryDate: { $lt: now } });
+    } else if (status === 'upcoming') {
+        andConditions.push({ startDate: { $gt: now } });
+    }
+
+    if (andConditions.length === 1) {
+        Object.assign(filter, andConditions[0]);
+    } else if (andConditions.length > 1) {
+        filter.$and = andConditions;
+    }
+
+    if (page !== undefined || limit !== undefined) {
+        const pageNum = Math.max(1, parseInt(page || 1, 10));
+        const limitNum = Math.max(1, parseInt(limit || 20, 10));
+        const skip = (pageNum - 1) * limitNum;
+        const [coupons, total] = await Promise.all([
+            Coupon.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limitNum),
+            Coupon.countDocuments(filter),
+        ]);
+        const totalPages = Math.ceil(total / limitNum) || 1;
+        return {
+            coupons,
+            pagination: {
+                currentPage: pageNum,
+                limit: limitNum,
+                totalItems: total,
+                totalPages,
+                hasNextPage: pageNum < totalPages,
+                hasPrevPage: pageNum > 1,
+            },
+        };
+    }
+
+    const coupons = await Coupon.find(filter).sort({ createdAt: -1 });
     return coupons;
 };
 

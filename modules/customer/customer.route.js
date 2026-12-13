@@ -11,15 +11,23 @@ const
     getProductById,
     getCustomerCategories,
     getCustomerSubcategories,
-    getAvailableCoupons} = require('./customer.controller');
+    getAvailableCoupons,
+    validateCustomerCoupon} = require('./customer.controller');
 const {
     getCustomerProductsSchema,
-    customerProductIdSchema
+    customerProductIdSchema,
+    validateCustomerCouponSchema
 } = require('../../validations/customer.validation');
 
 router.get('/categories', getCustomerCategories);
 router.get('/subcategories', getCustomerSubcategories);
 router.get('/coupons', optionalAuthMiddleware, getAvailableCoupons);
+router.post(
+    '/coupons/validate',
+    optionalAuthMiddleware,
+    validationMiddleware(validateCustomerCouponSchema),
+    validateCustomerCoupon
+);
 
 router.get(
     '/products',

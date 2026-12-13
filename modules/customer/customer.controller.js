@@ -3,6 +3,7 @@ const Product = require('../products/products.model');
 const Category = require('../categories/category.model');
 const Subcategory = require('../subcategories/subcategory.model');
 const Coupon = require('../coupons/coupon.model');
+const { validateCouponForCartService } = require('../coupons/coupon.service');
 const Order = require('../order/order.model');
 const ORDER_STATUS = require('../../constants/order.constants');
 const { PAYMENT_METHODS, PAYMENT_STATUS } = require('../../constants/payment.constants');
@@ -350,6 +351,37 @@ const getAvailableCoupons = async (req, res) => {
     }
 };
 
+const validateCustomerCoupon = async (req, res) => {
+    try {
+        const { code, subtotal } = req.body;
+        const result = await validateCouponForCartService(
+            code,
+            Number(subtotal),
+            new Date(),
+            req.user?.userId || null
+        );
+        const c = result.coupon;
+
+        return res.status(200).json({
+            valid: true,
+            code: result.code,
+            discount: result.discount,
+            message: result.message,
+            coupon: {
+                code: c.code,
+                description: c.description || '',
+                discountType: c.discountType,
+                discountValue: c.discountValue,
+                minimumCartValue: c.minimumCartValue || 0,
+                maximumDiscountAmount: c.maximumDiscountAmount ?? null,
+                expiryDate: c.expiryDate || null,
+            },
+        });
+    } catch (err) {
+        return res.status(err.statusCode || 500).json({ message: err.message });
+    }
+};
+
 module.exports = {
     getAllProducts,
     getFeaturedProducts,
@@ -357,5 +389,6 @@ module.exports = {
     getProductById,
     getCustomerCategories,
     getCustomerSubcategories,
-    getAvailableCoupons
+    getAvailableCoupons,
+    validateCustomerCoupon
 };

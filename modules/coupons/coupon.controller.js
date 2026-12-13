@@ -24,7 +24,7 @@ const createCoupon = asyncHandler(async (req, res) => {
  * Function to get all the coupons in the list 
  */
 const getAllCoupons = asyncHandler(async (req, res) => {
-    const coupons = await getAllCouponsService();
+    const coupons = await getAllCouponsService(req.query);
 
     res.status(200).json(
         new ApiResponse(200, 'Coupons fetched successfully', coupons)

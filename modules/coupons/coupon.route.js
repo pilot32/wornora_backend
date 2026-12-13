@@ -17,7 +17,8 @@ const {
     createCouponSchema,
     updateCouponSchema,
     updateCouponStatusSchema,
-    idParamSchema
+    idParamSchema,
+    getAllCouponsSchema
 } = require('../../validations/coupon.validation');
 
 // Create a coupon
@@ -29,9 +30,10 @@ router.post('/',
 );
 
 // Get all coupons (Admin only)
-router.get('/', 
+router.get('/',
     authMiddleware,
     roleMiddleware(USER_ROLES.ADMIN),
+    validationMiddleware(getAllCouponsSchema, 'query'),
     getAllCoupons
 );
 

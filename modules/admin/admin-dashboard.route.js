@@ -13,6 +13,13 @@ const {
     deleteAdminReview,
     getAdminLowStockInventory,
     updateAdminInventoryStock,
+    getAdminInventoryHistory,
+    getAdminAuditLogs,
+    getAdminReturns,
+    updateAdminReturnStatus,
+    getAdminInquiries,
+    updateAdminInquiryStatus,
+    getAdminNewsletter,
 } = require('./admin-dashboard.controller');
 const {
     idParamSchema,
@@ -23,7 +30,19 @@ const {
     updateReviewStatusSchema,
     getAdminInventorySchema,
     updateInventoryStockSchema,
+    getAdminAuditLogsSchema,
 } = require('../../validations/admin.validation');
+const {
+    returnIdParamSchema,
+    getAdminReturnsSchema,
+    updateReturnStatusSchema,
+} = require('../../validations/return.validation');
+const {
+    inquiryIdParamSchema,
+    getAdminInquiriesSchema,
+    updateInquiryStatusSchema,
+    getAdminNewsletterSchema,
+} = require('../../validations/support.validation');
 
 const router = express.Router();
 
@@ -56,5 +75,29 @@ router.patch(
     validationMiddleware(updateInventoryStockSchema),
     updateAdminInventoryStock
 );
+router.get(
+    '/inventory/:productId/history',
+    validationMiddleware(productIdParamSchema, 'params'),
+    getAdminInventoryHistory
+);
+
+router.get('/returns', validationMiddleware(getAdminReturnsSchema, 'query'), getAdminReturns);
+router.patch(
+    '/returns/:id/status',
+    validationMiddleware(returnIdParamSchema, 'params'),
+    validationMiddleware(updateReturnStatusSchema),
+    updateAdminReturnStatus
+);
+
+router.get('/inquiries', validationMiddleware(getAdminInquiriesSchema, 'query'), getAdminInquiries);
+router.patch(
+    '/inquiries/:id',
+    validationMiddleware(inquiryIdParamSchema, 'params'),
+    validationMiddleware(updateInquiryStatusSchema),
+    updateAdminInquiryStatus
+);
+router.get('/newsletter', validationMiddleware(getAdminNewsletterSchema, 'query'), getAdminNewsletter);
+
+router.get('/audit-logs', validationMiddleware(getAdminAuditLogsSchema, 'query'), getAdminAuditLogs);
 
 module.exports = router;

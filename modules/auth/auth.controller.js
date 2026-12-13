@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const User = require('../users/user.models');
 const USER_ROLES = require('../../constants/roles');
 const { sendOtpEmail } = require('./otp-email.service');
+const { notifyUserWelcome } = require('../notifications/order-notification.service');
 
 const OTP_EXPIRY_MS = 10 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
@@ -127,9 +128,14 @@ const verifyOtp = async (req, res) => {
         if (isWhitelistedAdminEmail(user.email) && user.role !== USER_ROLES.ADMIN) {
             user.role = USER_ROLES.ADMIN;
         }
+        const isFirstVerification = !user.emailVerified;
         user.emailVerified = true;
         clearOtp(user);
         await user.save();
+
+        if (isFirstVerification) {
+            notifyUserWelcome(user);
+        }
 
         return res.status(200).json({
             message: 'Email verified successfully',

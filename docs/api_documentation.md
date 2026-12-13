@@ -1609,17 +1609,17 @@ curl -X GET "http://localhost:5000/api/home/category-tiles"
 
 ### 10.2 Admin Endpoint Testing
 
-Admin endpoints require a valid JWT token with the `ADMIN` role. Below is an active testing admin token you can use:
+Admin endpoints require a valid JWT token with the `ADMIN` role obtained via Email OTP (`/api/auth/request-otp` + `/api/auth/verify-otp`).
 
 **Token:**
 ```
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2YTFkYzYwMmMxYTk0ZTRmNjE0YmQzMmMiLCJyb2xlIjoiQURNSU4iLCJpYXQiOjE3ODA0MTI5NTksImV4cCI6MTc4MTAxNzc1OX0.EDm9cok1bY7bYIpWUIwcvxGvFiLKFCxl14L8m0tiSVc
+<ADMIN_JWT_TOKEN>
 ```
 
 #### 1. Create a Hero Slide (POST)
 ```bash
 curl -X POST "http://localhost:5000/api/home/hero-slides" \
-  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2YTFkYzYwMmMxYTk0ZTRmNjE0YmQzMmMiLCJyb2xlIjoiQURNSU4iLCJpYXQiOjE3ODA0MTI5NTksImV4cCI6MTc4MTAxNzc1OX0.EDm9cok1bY7bYIpWUIwcvxGvFiLKFCxl14L8m0tiSVc" \
+  -H "Authorization: Bearer <ADMIN_JWT_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{
     "eyebrow": "Festive Special",
@@ -1636,7 +1636,7 @@ curl -X POST "http://localhost:5000/api/home/hero-slides" \
 Replace `YOUR_HERO_SLIDE_ID` with the `_id` returned from the create request:
 ```bash
 curl -X PATCH "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID" \
-  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2YTFkYzYwMmMxYTk0ZTRmNjE0YmQzMmMiLCJyb2xlIjoiQURNSU4iLCJpYXQiOjE3ODA0MTI5NTksImV4cCI6MTc4MTAxNzc1OX0.EDm9cok1bY7bYIpWUIwcvxGvFiLKFCxl14L8m0tiSVc" \
+  -H "Authorization: Bearer <ADMIN_JWT_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{
     "title": "Timeless Handwoven Heritage"
@@ -1646,7 +1646,7 @@ curl -X PATCH "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID" \
 #### 3. Toggle a Hero Slide Status (PATCH)
 ```bash
 curl -X PATCH "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID/status" \
-  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2YTFkYzYwMmMxYTk0ZTRmNjE0YmQzMmMiLCJyb2xlIjoiQURNSU4iLCJpYXQiOjE3ODA0MTI5NTksImV4cCI6MTc4MTAxNzc1OX0.EDm9cok1bY7bYIpWUIwcvxGvFiLKFCxl14L8m0tiSVc" \
+  -H "Authorization: Bearer <ADMIN_JWT_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{
     "isActive": false
@@ -1656,8 +1656,31 @@ curl -X PATCH "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID/sta
 #### 4. Delete a Hero Slide (DELETE)
 ```bash
 curl -X DELETE "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID" \
-  -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiI2YTFkYzYwMmMxYTk0ZTRmNjE0YmQzMmMiLCJyb2xlIjoiQURNSU4iLCJpYXQiOjE3ODA0MTI5NTksImV4cCI6MTc4MTAxNzc1OX0.EDm9cok1bY7bYIpWUIwcvxGvFiLKFCxl14L8m0tiSVc"
+  -H "Authorization: Bearer <ADMIN_JWT_TOKEN>"
 ```
 
 The same request patterns with the `Authorization` header can be used to create, update, toggle, or delete Promo Banners and Category Tiles at `/api/home/promo-banners` and `/api/home/category-tiles`.
+
+---
+
+## 11. Additional Storefront & Admin APIs
+
+### Customer & Support Endpoints
+- `POST /api/customer/coupons/validate` — Preview/validate a coupon code against a `subtotal` without mutating cart.
+- `POST /api/contact` — Submit a customer support inquiry (saves to DB and alerts admin).
+- `POST /api/newsletter/subscribe` — Subscribe an email address to store updates.
+- `POST /api/newsletter/unsubscribe` — Unsubscribe an email address.
+- `POST /api/orders/track` — Publicly track an order with `{ orderNumber, contact }`.
+- `POST /api/orders/:id/returns` — Authenticated customer return/exchange request within the 7-day window.
+- `GET /api/orders/returns/me` — Authenticated customer return request history.
+- `POST /api/payments/razorpay/cancel` — Cancel an abandoned/failed pending Razorpay order attempt.
+
+### Admin Management Endpoints
+- `GET /api/coupon?status=&search=&page=&limit=` — Filter coupons by status (`all|active|inactive|expired|upcoming`), search, and paginate.
+- `PATCH /api/orders/:id/payment-status` — Update order payment status & transaction ID.
+- `GET /api/admin/returns` / `PATCH /api/admin/returns/:id/status` — Review and process return requests & refunds.
+- `GET /api/admin/inventory/:productId/history` — View stock adjustment log for a product.
+- `GET /api/admin/inquiries` / `PATCH /api/admin/inquiries/:id` — Manage contact form inquiries.
+- `GET /api/admin/newsletter` — View newsletter subscribers.
+- `GET /api/admin/audit-logs` — View admin audit logs.
 

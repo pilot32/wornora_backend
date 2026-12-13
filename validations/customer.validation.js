@@ -103,7 +103,27 @@ const customerProductIdSchema = Joi.object({
         })
 });
 
+const validateCustomerCouponSchema = Joi.object({
+    code: Joi.string()
+        .trim()
+        .uppercase()
+        .required()
+        .messages({
+            'string.empty': 'Coupon code is required',
+            'any.required': 'Coupon code is required'
+        }),
+    subtotal: Joi.number()
+        .min(0)
+        .required()
+        .messages({
+            'number.base': 'Subtotal must be a valid amount',
+            'number.min': 'Subtotal cannot be negative',
+            'any.required': 'Subtotal is required'
+        })
+});
+
 module.exports = {
     getCustomerProductsSchema,
-    customerProductIdSchema
+    customerProductIdSchema,
+    validateCustomerCouponSchema
 };

@@ -18,6 +18,7 @@ const wishlistRoutes = require('./modules/wishlist/wishlist.route');
 const adminDashboardRoutes = require('./modules/admin/admin-dashboard.route');
 const shippingRoutes = require('./modules/shipping/shipping.route');
 const paymentRoutes = require('./modules/payments/payment.route');
+const supportRoutes = require('./modules/support/support.route');
 const errorMiddleware = require('./middlewares/error.middleware');
 const app = express();
 
@@ -99,6 +100,7 @@ app.use('/api/wishlist', wishlistRoutes);
 app.use('/api/admin', adminDashboardRoutes);
 app.use('/api/shipping', shippingRoutes);
 app.use('/api/payments', paymentRoutes);
+app.use('/api', supportRoutes);
 app.use('/api', (req, res) => {
     res.status(404).json({
         success: false,

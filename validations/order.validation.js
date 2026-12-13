@@ -111,10 +111,48 @@ const cancelOrderSchema = Joi.object({
         .optional()
 });
 
+const trackOrderSchema = Joi.object({
+    orderNumber: Joi.string()
+        .trim()
+        .uppercase()
+        .min(4)
+        .max(50)
+        .required()
+        .messages({
+            'string.empty': 'Order number is required',
+            'any.required': 'Order number is required'
+        }),
+    contact: Joi.string()
+        .trim()
+        .min(5)
+        .max(120)
+        .required()
+        .messages({
+            'string.empty': 'Email or phone number is required',
+            'any.required': 'Email or phone number is required'
+        })
+});
+
+const updateOrderPaymentStatusSchema = Joi.object({
+    paymentStatus: Joi.string()
+        .valid(
+            PAYMENT_STATUS.PENDING,
+            PAYMENT_STATUS.PAID,
+            PAYMENT_STATUS.COMPLETED,
+            PAYMENT_STATUS.FAILED,
+            PAYMENT_STATUS.REFUNDED
+        )
+        .required(),
+    transactionId: Joi.string().trim().max(120).allow('', null).optional(),
+    adminNote: Joi.string().trim().max(1000).allow('').optional()
+});
+
 module.exports = {
     createOrderSchema,
     orderIdParamSchema,
     getAllOrdersSchema,
     updateOrderStatusSchema,
-    cancelOrderSchema
+    cancelOrderSchema,
+    trackOrderSchema,
+    updateOrderPaymentStatusSchema
 };

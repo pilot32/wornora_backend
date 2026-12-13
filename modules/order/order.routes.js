@@ -10,15 +10,24 @@ const {
     getOrderById,
     getAllOrders,
     updateOrderStatus,
+    updateOrderPaymentStatus,
+    trackOrder,
     cancelMyOrder
 } = require('./order.controller');
+const {
+    createReturnRequest,
+    getMyReturnRequests
+} = require('../returns/return.controller');
 const {
     createOrderSchema,
     orderIdParamSchema,
     getAllOrdersSchema,
     updateOrderStatusSchema,
+    updateOrderPaymentStatusSchema,
+    trackOrderSchema,
     cancelOrderSchema
 } = require('../../validations/order.validation');
+const { createReturnRequestSchema } = require('../../validations/return.validation');
 
 router.post(
     '/',
@@ -35,6 +44,18 @@ router.get(
     getAllOrders
 );
 
+router.post(
+    '/track',
+    validationMiddleware(trackOrderSchema),
+    trackOrder
+);
+
+router.get(
+    '/returns/me',
+    authMiddleware,
+    getMyReturnRequests
+);
+
 router.get(
     '/me',
     authMiddleware,
@@ -48,6 +69,23 @@ router.patch(
     validationMiddleware(orderIdParamSchema, 'params'),
     validationMiddleware(updateOrderStatusSchema),
     updateOrderStatus
+);
+
+router.patch(
+    '/:id/payment-status',
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
+    validationMiddleware(orderIdParamSchema, 'params'),
+    validationMiddleware(updateOrderPaymentStatusSchema),
+    updateOrderPaymentStatus
+);
+
+router.post(
+    '/:id/returns',
+    authMiddleware,
+    validationMiddleware(orderIdParamSchema, 'params'),
+    validationMiddleware(createReturnRequestSchema),
+    createReturnRequest
 );
 
 router.patch(

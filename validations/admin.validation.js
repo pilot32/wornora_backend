@@ -52,6 +52,14 @@ const updateInventoryStockSchema = Joi.object({
         'number.min': 'Stock cannot be negative',
         'any.required': 'Stock is required',
     }),
+    reason: Joi.string().trim().max(300).allow('').optional(),
+});
+
+const getAdminAuditLogsSchema = Joi.object({
+    page: Joi.number().integer().min(1).default(1).optional(),
+    limit: Joi.number().integer().min(1).max(100).default(25).optional(),
+    entityType: Joi.string().trim().allow('').optional(),
+    search: Joi.string().trim().allow('').optional(),
 });
 
 module.exports = {
@@ -63,4 +71,5 @@ module.exports = {
     updateReviewStatusSchema,
     getAdminInventorySchema,
     updateInventoryStockSchema,
+    getAdminAuditLogsSchema,
 };

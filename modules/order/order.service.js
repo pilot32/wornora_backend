@@ -25,6 +25,7 @@ const {
     notifyOrderStatusChanged,
     notifyOrderCancelledByCustomer,
 } = require('../notifications/order-notification.service');
+const { logAdminAction } = require('../admin/audit.service');
 
 const getEffectivePrice = (product) => (
     product.discountedPrice != null && product.discountedPrice > 0
@@ -629,13 +630,14 @@ const validateStatusTransition = (currentStatus, nextStatus) => {
     }
 };
 
-const updateOrderStatusService = async (id, data) => {
+const updateOrderStatusService = async (id, data, actor = null) => {
     const session = await mongoose.startSession();
 
     try {
         let updatedOrder;
         let statusChanged = false;
         let trackingChanged = false;
+        let previousStatus = null;
 
         await session.withTransaction(async () => {
             const order = await Order.findById(id).session(session);
@@ -644,6 +646,7 @@ const updateOrderStatusService = async (id, data) => {
                 throw new ApiError(404, 'Order not found');
             }
 
+            previousStatus = order.orderStatus;
             validateStatusTransition(order.orderStatus, data.orderStatus);
             statusChanged = order.orderStatus !== data.orderStatus;
             const prevTrackingNumber = order.trackingNumber || null;
@@ -704,10 +707,108 @@ const updateOrderStatusService = async (id, data) => {
             });
         }
 
+        await logAdminAction({
+            actor,
+            action: 'UPDATE_ORDER_STATUS',
+            entityType: 'Order',
+            entityId: updatedOrder._id,
+            summary: `Order ${updatedOrder.orderNumber}: ${previousStatus} -> ${updatedOrder.orderStatus}`,
+            metadata: {
+                orderNumber: updatedOrder.orderNumber,
+                previousStatus,
+                orderStatus: updatedOrder.orderStatus,
+                trackingNumber: updatedOrder.trackingNumber || null,
+            },
+        });
+
         return updatedOrder;
     } finally {
         await session.endSession();
     }
+};
+
+const normalizePhoneDigits = (value = '') => String(value || '').replace(/\D/g, '').slice(-10);
+
+const trackOrderService = async ({ orderNumber, contact }) => {
+    const normalizedOrderNumber = String(orderNumber || '').trim().toUpperCase();
+    const order = await Order.findOne({ orderNumber: normalizedOrderNumber }).lean();
+    if (!order) {
+        throw new ApiError(404, 'No matching order found. Please check your order number and email or phone.');
+    }
+
+    const rawContact = String(contact || '').trim().toLowerCase();
+    const shipEmail = String(order.shippingAddress?.email || '').trim().toLowerCase();
+    const billEmail = String(order.billingAddress?.email || '').trim().toLowerCase();
+    const contactDigits = normalizePhoneDigits(rawContact);
+    const shipDigits = normalizePhoneDigits(order.shippingAddress?.phone);
+    const billDigits = normalizePhoneDigits(order.billingAddress?.phone);
+
+    const matchesEmail = rawContact.includes('@') && (rawContact === shipEmail || rawContact === billEmail);
+    const matchesPhone = contactDigits.length >= 8 && (contactDigits === shipDigits || contactDigits === billDigits);
+
+    if (!matchesEmail && !matchesPhone) {
+        throw new ApiError(404, 'No matching order found. Please check your order number and email or phone.');
+    }
+
+    return {
+        orderNumber: order.orderNumber,
+        orderStatus: order.orderStatus,
+        createdAt: order.createdAt,
+        deliveryDate: order.deliveryDate || null,
+        trackingNumber: order.trackingNumber || null,
+        trackingUrl: order.trackingUrl || null,
+        courierName: order.shippingQuote?.courierName || null,
+        estimatedDeliveryDays: order.shippingQuote?.estimatedDeliveryDays || null,
+        itemCount: (order.orderItems || []).reduce((sum, item) => sum + (item.quantity || 0), 0),
+        itemsSummary: (order.orderItems || []).map((item) => ({
+            name: item.name,
+            quantity: item.quantity,
+            selectedSize: item.selectedSize || '',
+            selectedColor: item.selectedColor || '',
+        })),
+        city: order.shippingAddress?.city || '',
+        state: order.shippingAddress?.state || '',
+        grandTotal: order.grandTotal,
+        paymentMethod: order.payment?.method || '',
+        paymentStatus: order.payment?.status || '',
+    };
+};
+
+const updateOrderPaymentStatusService = async (id, data, actor = null) => {
+    const order = await Order.findById(id);
+    if (!order) {
+        throw new ApiError(404, 'Order not found');
+    }
+
+    const previousPaymentStatus = order.payment?.status;
+    order.payment.status = data.paymentStatus;
+    if (data.transactionId !== undefined) {
+        order.payment.transactionId = data.transactionId || null;
+    }
+    if ((data.paymentStatus === PAYMENT_STATUS.PAID || data.paymentStatus === PAYMENT_STATUS.COMPLETED) && !order.payment.paidAt) {
+        order.payment.paidAt = new Date();
+    }
+    if (data.adminNote !== undefined) {
+        order.adminNote = data.adminNote;
+    }
+
+    await order.save();
+
+    await logAdminAction({
+        actor,
+        action: 'UPDATE_ORDER_PAYMENT_STATUS',
+        entityType: 'Order',
+        entityId: order._id,
+        summary: `Order ${order.orderNumber} payment: ${previousPaymentStatus} -> ${order.payment.status}`,
+        metadata: {
+            orderNumber: order.orderNumber,
+            previousPaymentStatus,
+            paymentStatus: order.payment.status,
+            transactionId: order.payment.transactionId || null,
+        },
+    });
+
+    return order;
 };
 
 const cancelMyOrderService = async (userId, id, data) => {
@@ -768,5 +869,7 @@ module.exports = {
     getOrderByIdService,
     getAllOrdersService,
     updateOrderStatusService,
+    updateOrderPaymentStatusService,
+    trackOrderService,
     cancelMyOrderService
 };

@@ -10,7 +10,9 @@ const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock is
 
 const getEffectivePrice = (product) => {
     if (!product) return 0;
-    return product.discountedPrice ?? product.price;
+    return product.discountedPrice != null && product.discountedPrice > 0
+        ? product.discountedPrice
+        : product.price;
 };
 
 const populateCart = (cart) => cart.populate('items.productId', PRODUCT_POPULATE_FIELDS);

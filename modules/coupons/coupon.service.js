@@ -190,6 +190,49 @@ const validateCouponForCartService = async (code, subtotal, now = new Date(), us
     };
 };
 
+const assertCouponValidForOrderCompletion = async (code, userId, excludeOrderId = null, session = null) => {
+    if (!code) return null;
+
+    let couponQuery = Coupon.findOne({ code: normalizeCouponCode(code) });
+    if (session && typeof couponQuery?.session === 'function') {
+        couponQuery = couponQuery.session(session);
+    }
+    const coupon = await couponQuery;
+
+    if (!coupon || !coupon.isActive) {
+        throw new ApiError(400, 'Coupon is no longer valid');
+    }
+
+    ensureValidCouponDates(coupon, new Date());
+
+    if (userId && coupon.perUserLimit) {
+        const usageFilter = {
+            userId,
+            'appliedCoupon.code': coupon.code,
+            orderStatus: { $nin: [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED] },
+            $nor: [{
+                'payment.method': PAYMENT_METHODS.RAZORPAY,
+                orderStatus: ORDER_STATUS.PENDING,
+                'payment.status': PAYMENT_STATUS.PENDING
+            }]
+        };
+        if (excludeOrderId) {
+            usageFilter._id = { $ne: excludeOrderId };
+        }
+        let countQuery = Order.countDocuments(usageFilter);
+        if (session && typeof countQuery?.session === 'function') {
+            countQuery = countQuery.session(session);
+        }
+        const userUsageCount = await countQuery;
+
+        if (userUsageCount >= coupon.perUserLimit) {
+            throw new ApiError(400, 'You have reached the usage limit for this coupon');
+        }
+    }
+
+    return coupon;
+};
+
 const incrementCouponUsage = async (code, session = null) => {
     if (!code) return null;
 
@@ -237,5 +280,6 @@ module.exports = {
     validateCouponForCartService,
     calculateCouponDiscount,
     incrementCouponUsage,
-    decrementCouponUsage
+    decrementCouponUsage,
+    assertCouponValidForOrderCompletion
 };

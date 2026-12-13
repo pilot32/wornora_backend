@@ -7,7 +7,8 @@ const { getAddressByIdService } = require('../address/address.service');
 const {
     validateCouponForCartService,
     incrementCouponUsage,
-    decrementCouponUsage
+    decrementCouponUsage,
+    assertCouponValidForOrderCompletion
 } = require('../coupons/coupon.service');
 const { quoteCartShipment } = require('../shipping/shipping.service');
 const {
@@ -24,7 +25,11 @@ const {
     notifyOrderStatusChanged,
 } = require('../notifications/order-notification.service');
 
-const getEffectivePrice = (product) => product.discountedPrice ?? product.price;
+const getEffectivePrice = (product) => (
+    product.discountedPrice != null && product.discountedPrice > 0
+        ? product.discountedPrice
+        : product.price
+);
 const roundCurrency = (value) => Math.round(value * 100) / 100;
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const STOCK_RESTORE_STATUSES = [ORDER_STATUS.PLACED, ORDER_STATUS.CONFIRMED];
@@ -466,6 +471,7 @@ const verifyRazorpayPaymentService = async (userId, data) => {
             }
 
             if (order.appliedCoupon?.code) {
+                await assertCouponValidForOrderCompletion(order.appliedCoupon.code, userId, order._id, session);
                 await incrementCouponUsage(order.appliedCoupon.code, session);
             }
 

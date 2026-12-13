@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Product = require('../products/products.model');
 const { getPagination } = require('../../utils/pagination');
 
@@ -84,17 +85,57 @@ const getAllProducts = async (req,res)=>{
             filter.$expr = priceConditions.length === 1 ? priceConditions[0] : { $and: priceConditions };
         }
 
-        const sort = {};
-        sort[sortBy] = sortOrder === 'asc' ? 1 : -1;
+        let products;
+        let total;
 
-        const products = await Product.find(filter)
-            .skip(skip)
-            .limit(limit)
-            .populate('categoryId','name slug')
-            .populate('subcategoryId','name slug')
-            .sort(sort);
+        if (sortBy === 'price') {
+            const matchFilter = { ...filter };
+            if (typeof matchFilter.categoryId === 'string' && mongoose.Types.ObjectId.isValid(matchFilter.categoryId)) {
+                matchFilter.categoryId = new mongoose.Types.ObjectId(matchFilter.categoryId);
+            }
+            if (typeof matchFilter.subcategoryId === 'string' && mongoose.Types.ObjectId.isValid(matchFilter.subcategoryId)) {
+                matchFilter.subcategoryId = new mongoose.Types.ObjectId(matchFilter.subcategoryId);
+            }
+            const sortDir = sortOrder === 'asc' ? 1 : -1;
+            const effectivePriceField = {
+                $cond: [
+                    { $and: [{ $ne: ['$discountedPrice', null] }, { $gt: ['$discountedPrice', 0] }] },
+                    '$discountedPrice',
+                    '$price'
+                ]
+            };
 
-        const total = await Product.countDocuments(filter);
+            const [aggregated, countResult] = await Promise.all([
+                Product.aggregate([
+                    { $match: matchFilter },
+                    { $addFields: { effectivePrice: effectivePriceField } },
+                    { $sort: { effectivePrice: sortDir, createdAt: -1 } },
+                    { $skip: skip },
+                    { $limit: limit },
+                    { $project: { effectivePrice: 0 } }
+                ]),
+                Product.countDocuments(filter)
+            ]);
+
+            products = await Product.populate(aggregated, [
+                { path: 'categoryId', select: 'name slug' },
+                { path: 'subcategoryId', select: 'name slug' }
+            ]);
+            total = countResult;
+        } else {
+            const sort = {};
+            sort[sortBy] = sortOrder === 'asc' ? 1 : -1;
+
+            [products, total] = await Promise.all([
+                Product.find(filter)
+                    .skip(skip)
+                    .limit(limit)
+                    .populate('categoryId','name slug')
+                    .populate('subcategoryId','name slug')
+                    .sort(sort),
+                Product.countDocuments(filter)
+            ]);
+        }
 
         res.status(200).json({
             page,

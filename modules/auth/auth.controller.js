@@ -141,11 +141,12 @@ const getProfile = async (req, res) => {
         }
 
         let token;
+        const tokenRole = req.user.jwtRole || req.user.role;
         if (isWhitelistedAdminEmail(user.email) && user.role !== USER_ROLES.ADMIN) {
             user.role = USER_ROLES.ADMIN;
             await user.save();
             token = createToken(user);
-        } else if (req.user.role !== user.role) {
+        } else if (tokenRole !== user.role) {
             token = createToken(user);
         }
 

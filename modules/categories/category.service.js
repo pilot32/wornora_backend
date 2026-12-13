@@ -3,6 +3,8 @@ const slugify = require('slugify');
 const ApiError = require('../../utils/apiError');
 
 
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const createCategoryService = async (data) => {
     const generatedSlug = data.slug
         ? slugify(data.slug, { lower: true, strict: true })
@@ -45,7 +47,7 @@ const getAllCategoryService = async (query) => {
     }
     if (search) {
         filter.name = {
-            $regex: search,
+            $regex: escapeRegex(search.trim()),
             $options: 'i'
         };
     }

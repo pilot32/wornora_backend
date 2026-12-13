@@ -2,7 +2,8 @@ const asyncHandler = require('../../utils/asyncHandler');
 const ApiResponse = require('../../utils/apiResponse');
 const {
     createRazorpayPaymentOrderService,
-    verifyRazorpayPaymentService
+    verifyRazorpayPaymentService,
+    cancelPendingRazorpayOrderService
 } = require('../order/order.service');
 
 const createRazorpayPaymentOrder = asyncHandler(async (req, res) => {
@@ -25,7 +26,16 @@ const verifyRazorpayPayment = asyncHandler(async (req, res) => {
     );
 });
 
+const cancelRazorpayPaymentOrder = asyncHandler(async (req, res) => {
+    const order = await cancelPendingRazorpayOrderService(req.user.userId, req.body);
+
+    res.status(200).json(
+        new ApiResponse(200, 'Pending online payment order cancelled', { order })
+    );
+});
+
 module.exports = {
     createRazorpayPaymentOrder,
-    verifyRazorpayPayment
+    verifyRazorpayPayment,
+    cancelRazorpayPaymentOrder
 };

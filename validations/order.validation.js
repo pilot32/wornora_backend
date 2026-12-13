@@ -39,6 +39,7 @@ const orderIdParamSchema = Joi.object({
 const getAllOrdersSchema = Joi.object({
     orderStatus: Joi.string()
         .valid(
+            ORDER_STATUS.PENDING,
             ORDER_STATUS.PLACED,
             ORDER_STATUS.CONFIRMED,
             ORDER_STATUS.SHIPPED,

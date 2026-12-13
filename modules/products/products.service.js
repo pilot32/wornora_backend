@@ -26,6 +26,7 @@ const createProductService = async (data) => {
         shippingDimensions,
         isActive,
         featured,
+        newArrival,
     } = data;
 
     // Validate category exists
@@ -79,7 +80,8 @@ const createProductService = async (data) => {
         careInstructions: careInstructions || '',
         shippingDimensions,
         isActive: isActive !== undefined ? isActive : true,
-        featured: featured !== undefined ? featured : false
+        featured: featured !== undefined ? featured : false,
+        newArrival: newArrival !== undefined ? newArrival : false
     });
 
     await product.populate([

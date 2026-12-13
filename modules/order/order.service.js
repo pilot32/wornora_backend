@@ -36,6 +36,7 @@ const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const STOCK_RESTORE_STATUSES = [ORDER_STATUS.PLACED, ORDER_STATUS.CONFIRMED];
 const FINAL_STATUSES = [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED];
 const STATUS_TRANSITIONS = {
+    [ORDER_STATUS.PENDING]: [ORDER_STATUS.CANCELLED],
     [ORDER_STATUS.PLACED]: [ORDER_STATUS.CONFIRMED, ORDER_STATUS.CANCELLED],
     [ORDER_STATUS.CONFIRMED]: [ORDER_STATUS.SHIPPED, ORDER_STATUS.CANCELLED],
     [ORDER_STATUS.SHIPPED]: [ORDER_STATUS.OUT_FOR_DELIVERY, ORDER_STATUS.DELIVERED],
@@ -89,6 +90,8 @@ const buildShippingQuoteSnapshot = (quote) => ({
     courierId: quote.recommendedCourier.courierId,
     courierName: quote.recommendedCourier.courierName,
     chargeableWeightKg: quote.shipment.chargeableWeightKg,
+    shippingFee: quote.recommendedCourier.shippingFee ?? quote.deliveryCharge ?? 0,
+    codFee: quote.recommendedCourier.codFee ?? 0,
     estimatedDeliveryDays: quote.recommendedCourier.estimatedDeliveryDays,
     isEstimated: quote.isEstimated,
     quotedAt: new Date()
@@ -113,6 +116,9 @@ const validateCartItems = (cart) => {
 
         if (product.sizes?.length && !product.sizes.includes(item.selectedSize)) {
             throw new ApiError(400, `Choose an available size for ${product.name} before checkout`);
+        }
+        if (item.selectedColor && !product.colors?.some((color) => color.name === item.selectedColor)) {
+            throw new ApiError(400, `Selected colour for ${product.name} is no longer available`);
         }
         const productKey = product._id.toString();
         const totalQuantity = (productQuantities.get(productKey) || 0) + item.quantity;
@@ -478,7 +484,7 @@ const verifyRazorpayPaymentService = async (userId, data) => {
             }
 
             if (order.appliedCoupon?.code) {
-                await assertCouponValidForOrderCompletion(order.appliedCoupon.code, userId, order._id, session);
+                await assertCouponValidForOrderCompletion(order.appliedCoupon.code, userId, order._id, session, order.subTotal);
                 await incrementCouponUsage(order.appliedCoupon.code, session);
             }
 
@@ -508,6 +514,29 @@ const verifyRazorpayPaymentService = async (userId, data) => {
     } finally {
         await session.endSession();
     }
+};
+
+const cancelPendingRazorpayOrderService = async (userId, data) => {
+    const order = await Order.findOne({ _id: data.orderId, userId });
+
+    if (!order) {
+        throw new ApiError(404, 'Payment order not found');
+    }
+
+    if (
+        order.payment?.method !== PAYMENT_METHODS.RAZORPAY
+        || order.payment?.status !== PAYMENT_STATUS.PENDING
+        || order.orderStatus !== ORDER_STATUS.PENDING
+    ) {
+        throw new ApiError(400, 'Only pending Razorpay checkout attempts can be cancelled here');
+    }
+
+    order.orderStatus = ORDER_STATUS.CANCELLED;
+    order.payment.status = PAYMENT_STATUS.FAILED;
+    order.payment.failureReason = (data.reason || 'Payment cancelled by customer').trim().slice(0, 300);
+    await order.save();
+
+    return order;
 };
 
 const getMyOrdersService = async (userId) => {
@@ -734,6 +763,7 @@ module.exports = {
     createCodOrderService,
     createRazorpayPaymentOrderService,
     verifyRazorpayPaymentService,
+    cancelPendingRazorpayOrderService,
     getMyOrdersService,
     getOrderByIdService,
     getAllOrdersService,

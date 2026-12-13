@@ -145,6 +145,10 @@ const productSchema = new mongoose.Schema(
             type: Boolean,
             default: false
         },
+        newArrival: {
+            type: Boolean,
+            default: false
+        },
         averageRating: {
             type: Number,
             default: 0,

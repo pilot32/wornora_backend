@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const validationMiddleware = require('../../middlewares/validation.middleware');
+const optionalAuthMiddleware = require('../../middlewares/optionalAuth.middleware');
 
 
 const
@@ -18,7 +19,7 @@ const {
 
 router.get('/categories', getCustomerCategories);
 router.get('/subcategories', getCustomerSubcategories);
-router.get('/coupons', getAvailableCoupons);
+router.get('/coupons', optionalAuthMiddleware, getAvailableCoupons);
 
 router.get(
     '/products',

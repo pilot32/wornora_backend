@@ -33,7 +33,7 @@ const createCouponSchema = Joi.object({
     startDate: Joi.date().allow(null).optional(),
     expiryDate: Joi.date().allow(null).optional(),
     usageLimit: Joi.number().integer().min(1).allow(null).optional(),
-    perUserLimit: Joi.number().min(1).optional(),
+    perUserLimit: Joi.number().integer().min(1).optional(),
     isActive: Joi.boolean().default(true),
 })
 .custom(validateCouponRules)
@@ -51,7 +51,7 @@ const updateCouponSchema = Joi.object({
     startDate: Joi.date().allow(null).optional(),
     expiryDate: Joi.date().allow(null).optional(),
     usageLimit: Joi.number().integer().min(1).allow(null).optional(),
-    perUserLimit: Joi.number().min(1).optional(),
+    perUserLimit: Joi.number().integer().min(1).optional(),
     isActive: Joi.boolean().optional(),
 })
 .min(1)

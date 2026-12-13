@@ -190,7 +190,7 @@ const validateCouponForCartService = async (code, subtotal, now = new Date(), us
     };
 };
 
-const assertCouponValidForOrderCompletion = async (code, userId, excludeOrderId = null, session = null) => {
+const assertCouponValidForOrderCompletion = async (code, userId, excludeOrderId = null, session = null, subtotal = null) => {
     if (!code) return null;
 
     let couponQuery = Coupon.findOne({ code: normalizeCouponCode(code) });
@@ -204,6 +204,10 @@ const assertCouponValidForOrderCompletion = async (code, userId, excludeOrderId 
     }
 
     ensureValidCouponDates(coupon, new Date());
+
+    if (subtotal !== null && subtotal !== undefined && subtotal < (coupon.minimumCartValue || 0)) {
+        throw new ApiError(400, `Minimum cart value for this coupon is ${coupon.minimumCartValue}`);
+    }
 
     if (userId && coupon.perUserLimit) {
         const usageFilter = {

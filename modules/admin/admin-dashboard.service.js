@@ -40,6 +40,7 @@ const getAdminDashboardService = async () => {
         topSellingProducts,
     ] = await Promise.all([
         Order.aggregate([
+            { $match: { orderStatus: { $ne: ORDER_STATUS.PENDING } } },
             { $group: { _id: '$orderStatus', count: { $sum: 1 } } },
         ]),
         User.countDocuments({ role: USER_ROLES.USER }),
@@ -51,7 +52,7 @@ const getAdminDashboardService = async () => {
             .limit(10)
             .select('name slug stock images')
             .lean(),
-        Order.find()
+        Order.find({ orderStatus: { $ne: ORDER_STATUS.PENDING } })
             .sort({ createdAt: -1 })
             .limit(8)
             .select('orderNumber shippingAddress.fullName shippingAddress.email grandTotal orderStatus payment createdAt')
@@ -99,7 +100,7 @@ const getAdminDashboardService = async () => {
             totalRevenue: revenue.totalRevenue,
             totalOrders: orderStatusCounts.reduce((sum, item) => sum + item.count, 0),
             deliveredOrders: revenue.deliveredOrders,
-            pendingOrders: (statusCounts[ORDER_STATUS.PLACED] || 0) + (statusCounts[ORDER_STATUS.PENDING] || 0),
+            pendingOrders: statusCounts[ORDER_STATUS.PLACED] || 0,
             confirmedOrders: statusCounts[ORDER_STATUS.CONFIRMED] || 0,
             shippedOrders: (statusCounts[ORDER_STATUS.SHIPPED] || 0) + (statusCounts[ORDER_STATUS.OUT_FOR_DELIVERY] || 0),
             cancelledOrders: statusCounts[ORDER_STATUS.CANCELLED] || 0,
@@ -160,14 +161,18 @@ const getAdminCustomersService = async (query = {}) => {
     const userIds = users.map((u) => u._id);
     const orderStats = userIds.length
         ? await Order.aggregate([
-            { $match: { userId: { $in: userIds } } },
+            { $match: { userId: { $in: userIds }, orderStatus: { $ne: ORDER_STATUS.PENDING } } },
             {
                 $group: {
                     _id: '$userId',
                     orderCount: { $sum: 1 },
                     totalSpent: {
                         $sum: {
-                            $cond: [{ $ne: ['$orderStatus', ORDER_STATUS.CANCELLED] }, '$grandTotal', 0],
+                            $cond: [
+                                { $not: [{ $in: ['$orderStatus', [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED]] }] },
+                                '$grandTotal',
+                                0,
+                            ],
                         },
                     },
                     lastOrderAt: { $max: '$createdAt' },
@@ -350,9 +355,11 @@ const getAdminLowStockInventoryService = async (query = {}) => {
         search = '',
         page = 1,
         limit = 20,
+        includeInactive = false,
     } = query;
 
-    const filter = {};
+    const activeScope = includeInactive === true || includeInactive === 'true' ? {} : { isActive: true };
+    const filter = { ...activeScope };
     if (stockFilter === 'out') {
         filter.stock = 0;
     } else if (stockFilter === 'low') {
@@ -380,8 +387,8 @@ const getAdminLowStockInventoryService = async (query = {}) => {
             .limit(limitNum)
             .lean(),
         Product.countDocuments(filter),
-        Product.countDocuments({ stock: 0 }),
-        Product.countDocuments({ stock: { $gt: 0, $lte: threshold } }),
+        Product.countDocuments({ ...activeScope, stock: 0 }),
+        Product.countDocuments({ ...activeScope, stock: { $gt: 0, $lte: threshold } }),
     ]);
 
     const totalPages = Math.ceil(total / limitNum) || 1;

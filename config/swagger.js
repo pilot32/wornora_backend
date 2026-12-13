@@ -42,17 +42,17 @@ addPaths(paths, '/api/categories', [
 ], true, 'Categories');
 
 addPaths(paths, '/api/subcategories', [
-    { path: '/', methods: ['get'], summary: 'List subcategories' },
+    { path: '/', methods: ['get'], summary: 'List subcategories (Admin)', secured: true },
     { path: '/', methods: ['post'], summary: 'Create a subcategory', secured: true },
-    { path: '/:id', methods: ['get'], summary: 'Get a subcategory' },
+    { path: '/:id', methods: ['get'], summary: 'Get a subcategory (Admin)', secured: true },
     { path: '/:id', methods: ['patch', 'delete'], summary: 'Update or delete a subcategory', secured: true },
     { path: '/:id/status', methods: ['patch'], summary: 'Update subcategory status', secured: true }
-], false, 'Subcategories');
+], true, 'Subcategories');
 
 addPaths(paths, '/api/products', [
-    { path: '/', methods: ['get'], summary: 'List products', secured: false },
+    { path: '/', methods: ['get'], summary: 'List products (Admin)', secured: true },
     { path: '/', methods: ['post'], summary: 'Create a product' },
-    { path: '/:id', methods: ['get'], summary: 'Get a product', secured: false },
+    { path: '/:id', methods: ['get'], summary: 'Get a product (Admin)', secured: true },
     { path: '/:id', methods: ['patch', 'delete'], summary: 'Update or delete a product' },
     { path: '/:id/status', methods: ['patch'], summary: 'Update product status' },
     { path: '/:id/featured', methods: ['patch'], summary: 'Update product featured status' },
@@ -133,7 +133,8 @@ addPaths(paths, '/api/shipping', [
 
 addPaths(paths, '/api/payments', [
     { path: '/razorpay/order', methods: ['post'], summary: 'Create a Razorpay payment order' },
-    { path: '/razorpay/verify', methods: ['post'], summary: 'Verify a Razorpay payment and place the order' }
+    { path: '/razorpay/verify', methods: ['post'], summary: 'Verify a Razorpay payment and place the order' },
+    { path: '/razorpay/cancel', methods: ['post'], summary: 'Cancel an abandoned or failed pending Razorpay payment order' }
 ], true, 'Payments');
 
 addPaths(paths, '/api/admin', [

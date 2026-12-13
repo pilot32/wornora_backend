@@ -229,6 +229,10 @@ const createProductSchema = Joi.object({
     .default(false)
     .optional(),
 
+    newArrival: Joi.boolean()
+    .default(false)
+    .optional(),
+
     ...productAttributeFields
 
 })
@@ -331,6 +335,9 @@ const updateProductSchema = Joi.object({
     .optional(),
 
     featured: Joi.boolean()
+    .optional(),
+
+    newArrival: Joi.boolean()
     .optional(),
 
     ...productAttributeFields

@@ -44,6 +44,7 @@ const getAdminInventorySchema = Joi.object({
     threshold: Joi.number().integer().min(0).optional(),
     filter: Joi.string().valid('low', 'out', 'all').default('low').optional(),
     search: Joi.string().trim().allow('').optional(),
+    includeInactive: Joi.boolean().optional(),
 });
 
 const updateInventoryStockSchema = Joi.object({

@@ -3,6 +3,9 @@ const Product = require('../products/products.model');
 const Category = require('../categories/category.model');
 const Subcategory = require('../subcategories/subcategory.model');
 const Coupon = require('../coupons/coupon.model');
+const Order = require('../order/order.model');
+const ORDER_STATUS = require('../../constants/order.constants');
+const { PAYMENT_METHODS, PAYMENT_STATUS } = require('../../constants/payment.constants');
 const { getPagination } = require('../../utils/pagination');
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -105,7 +108,7 @@ const getAllProducts = async (req,res)=>{
         let products;
         let total;
 
-        if (sortBy === 'price') {
+        if (sortBy === 'price' || sortBy === 'discount') {
             const matchFilter = { ...filter };
             if (typeof matchFilter.categoryId === 'string' && mongoose.Types.ObjectId.isValid(matchFilter.categoryId)) {
                 matchFilter.categoryId = new mongoose.Types.ObjectId(matchFilter.categoryId);
@@ -121,15 +124,32 @@ const getAllProducts = async (req,res)=>{
                     '$price'
                 ]
             };
+            const discountRatioField = {
+                $cond: [
+                    {
+                        $and: [
+                            { $gt: ['$price', 0] },
+                            { $ne: ['$discountedPrice', null] },
+                            { $gt: ['$discountedPrice', 0] },
+                            { $lt: ['$discountedPrice', '$price'] }
+                        ]
+                    },
+                    { $divide: [{ $subtract: ['$price', '$discountedPrice'] }, '$price'] },
+                    0
+                ]
+            };
+            const sortSpec = sortBy === 'discount'
+                ? { discountRatio: sortDir, createdAt: -1 }
+                : { effectivePrice: sortDir, createdAt: -1 };
 
             const [aggregated, countResult] = await Promise.all([
                 Product.aggregate([
                     { $match: matchFilter },
-                    { $addFields: { effectivePrice: effectivePriceField } },
-                    { $sort: { effectivePrice: sortDir, createdAt: -1 } },
+                    { $addFields: { effectivePrice: effectivePriceField, discountRatio: discountRatioField } },
+                    { $sort: sortSpec },
                     { $skip: skip },
                     { $limit: limit },
-                    { $project: { effectivePrice: 0 } }
+                    { $project: { effectivePrice: 0, discountRatio: 0 } }
                 ]),
                 Product.countDocuments(filter)
             ]);
@@ -176,7 +196,9 @@ const getFeaturedProducts = async (req,res) =>{
         const products = await Product.find({
         isActive: true,
         featured: true
-    });
+    })
+        .populate('categoryId', 'name slug')
+        .populate('subcategoryId', 'name slug');
     res.status(200).json({products});
     }
     catch(err){
@@ -192,6 +214,8 @@ const getFeaturedProducts = async (req,res) =>{
 const getNewArrivals = async(req,res)=>{
     try{
         const products = await Product.find({isActive: true})
+        .populate('categoryId', 'name slug')
+        .populate('subcategoryId', 'name slug')
         .sort({createdAt:-1})
         .limit(12);
         res.status(200).json({products});
@@ -202,18 +226,19 @@ const getNewArrivals = async(req,res)=>{
 }
 
 /**
- * Function to get the specific products according to the id 
+ * Function to get the specific products according to the id or slug
  * for the product page in the customer side;
  */
 
 const getProductById = async(req,res)=>{
     try{
-        const product = await Product.findOne({
-        _id: req.params.id,
-        isActive:true
-    })
-    .populate('categoryId', 'name slug')
-    .populate('subcategoryId', 'name slug');
+        const rawId = String(req.params.id || '').trim();
+        const query = mongoose.isValidObjectId(rawId)
+            ? { _id: rawId, isActive: true }
+            : { slug: rawId.toLowerCase(), isActive: true };
+        const product = await Product.findOne(query)
+            .populate('categoryId', 'name slug')
+            .populate('subcategoryId', 'name slug');
 
     if(!product){
         return res.status(404).json({'message':'no product found'});
@@ -285,10 +310,41 @@ const getAvailableCoupons = async (req, res) => {
             ],
         })
             .sort({ createdAt: -1 })
-            .select('code description discountType discountValue minimumCartValue maximumDiscountAmount expiryDate')
+            .select('code description discountType discountValue minimumCartValue maximumDiscountAmount expiryDate perUserLimit')
             .lean();
 
-        return res.status(200).json({ coupons });
+        if (!req.user?.userId || coupons.length === 0) {
+            return res.status(200).json({ coupons });
+        }
+
+        const codes = coupons.map((c) => c.code);
+        const userUsage = await Order.aggregate([
+            {
+                $match: {
+                    userId: new mongoose.Types.ObjectId(req.user.userId),
+                    'appliedCoupon.code': { $in: codes },
+                    orderStatus: { $nin: [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED] },
+                    $nor: [{
+                        'payment.method': PAYMENT_METHODS.RAZORPAY,
+                        orderStatus: ORDER_STATUS.PENDING,
+                        'payment.status': PAYMENT_STATUS.PENDING,
+                    }],
+                },
+            },
+            { $group: { _id: '$appliedCoupon.code', count: { $sum: 1 } } },
+        ]);
+
+        const usageByCode = userUsage.reduce((acc, row) => {
+            acc[row._id] = row.count;
+            return acc;
+        }, {});
+
+        const eligibleCoupons = coupons.filter((coupon) => {
+            if (!coupon.perUserLimit) return true;
+            return (usageByCode[coupon.code] || 0) < coupon.perUserLimit;
+        });
+
+        return res.status(200).json({ coupons: eligibleCoupons });
     } catch (err) {
         return res.status(500).json({ message: err.message });
     }

@@ -67,7 +67,7 @@ const getCustomerProductsSchema = Joi.object({
         .max(5)
         .optional(),
     sortBy: Joi.string()
-        .valid('price', 'name', 'createdAt', 'averageRating', 'reviewCount')
+        .valid('price', 'name', 'createdAt', 'averageRating', 'reviewCount', 'discount')
         .default('createdAt')
         .optional(),
     sortOrder: Joi.string()
@@ -93,10 +93,13 @@ const getCustomerProductsSchema = Joi.object({
 });
 
 const customerProductIdSchema = Joi.object({
-    id: objectId
+    id: Joi.string()
+        .trim()
+        .min(1)
+        .max(150)
         .required()
         .messages({
-            'any.required': 'Product ID is required'
+            'any.required': 'Product ID or slug is required'
         })
 });
 

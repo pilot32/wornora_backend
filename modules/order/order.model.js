@@ -156,6 +156,16 @@ const shippingQuoteSchema = new mongoose.Schema({
         default: null,
         min: 0
     },
+    shippingFee: {
+        type: Number,
+        default: 0,
+        min: 0
+    },
+    codFee: {
+        type: Number,
+        default: 0,
+        min: 0
+    },
     estimatedDeliveryDays: {
         min: {
             type: Number,

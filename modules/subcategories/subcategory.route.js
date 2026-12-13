@@ -28,15 +28,18 @@ router.post(
     validationMiddleware(createSubcategorySchema),
     createSubCategory
 );
-//public routes
+//admin routes for full subcategory list & inspection (storefront uses /api/customer/subcategories)
 router.get(
     "/",
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
     validationMiddleware(getAllSubcategoriesSchema, 'query'),
     getAllSubCategories
 );
-//public route 
 router.get(
     "/:id",
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
     validationMiddleware(idParamSchema, 'params'),
     getSubCategoriesById
 );

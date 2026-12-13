@@ -29,8 +29,8 @@ const addPaths = (paths, prefix, routes, secured, tag) => {
 const paths = {};
 
 addPaths(paths, '/api/auth', [
-    { path: '/register', methods: ['post'], summary: 'Register a user' },
-    { path: '/login', methods: ['post'], summary: 'Log in a user' },
+    { path: '/request-otp', methods: ['post'], summary: 'Send an email verification code for sign-in or registration' },
+    { path: '/verify-otp', methods: ['post'], summary: 'Verify the email OTP and issue a JWT token' },
     { path: '/profile', methods: ['get'], summary: 'Get the current user profile', secured: true },
     { path: '/test-admin', methods: ['post'], summary: 'Check admin access', secured: true }
 ], false, 'Authentication');

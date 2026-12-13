@@ -12,10 +12,28 @@ const userSchema = new mongoose.Schema(
             type: String,
             required: true,
             unique: true,
+            trim: true,
+            lowercase: true,
         },
-        password: {
+        emailVerified: {
+            type: Boolean,
+            default: false,
+        },
+        loginOtpHash: {
             type: String,
-            required: true,
+            select: false,
+        },
+        loginOtpExpiresAt: {
+            type: Date,
+            select: false,
+        },
+        loginOtpAttempts: {
+            type: Number,
+            default: 0,
+            select: false,
+        },
+        loginOtpLastSentAt: {
+            type: Date,
             select: false,
         },
         role: {
@@ -32,7 +50,10 @@ const userSchema = new mongoose.Schema(
 
 userSchema.methods.toJSON = function () {
     const user = this.toObject();
-    delete user.password;
+    delete user.loginOtpHash;
+    delete user.loginOtpExpiresAt;
+    delete user.loginOtpAttempts;
+    delete user.loginOtpLastSentAt;
     return user;
 };
 

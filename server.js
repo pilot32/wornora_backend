@@ -2,14 +2,20 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 
 const app = require('./app');
+const { getStartupStatus, printStartupStatus } = require('./utils/startupStatus');
 
-mongoose.connect(process.env.MONGO_DB_URI).then(()=>{
-    console.log("Mongo Database connected successfully");
+const port = process.env.PORT || 5000;
 
-
-    app.listen(process.env.PORT ,()=>{
-        console.log(`Server is running on port ${process.env.PORT}`);
+mongoose.connect(process.env.MONGO_DB_URI)
+    .then(async () => {
+        const status = await getStartupStatus();
+        app.listen(port, () => {
+            printStartupStatus(status, port);
+        });
+    })
+    .catch((err) => {
+        console.error('\n=== Wornora Backend Startup Status ===');
+        console.error(`Database : Disconnected -> ${err.message}`);
+        console.error('======================================\n');
+        process.exit(1);
     });
-}).catch((err) => {
-    console.error("Error connecting to MongoDB:", err);
-});

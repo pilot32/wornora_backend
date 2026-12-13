@@ -627,15 +627,14 @@ CORS_ORIGIN=https://wornora.vercel.app,http://localhost:5173,http://127.0.0.1:51
 
 - Email provider keys must be configured only on the backend deployment.
 
-## QA admin test credentials
+## QA admin test account
 
-Use this account for testing the admin flow on the deployed website while the project is in QA/testing.
+Use an `ADMIN` role account in the database and sign in via Email OTP (`/api/auth/request-otp` + `/api/auth/verify-otp`).
 
 ```text
 Email: ojhaakshat429@gmail.com
-Password: WornoraAdmin@2026
 Role: ADMIN
 ```
 
-These credentials are for QA/admin-flow testing. Rotate or remove this password before handing the project over for production use.
+Ensure only authorized owner/team emails have the `ADMIN` role before production launch.
 

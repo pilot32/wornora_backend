@@ -171,8 +171,8 @@ const getProductById = async(req,res)=>{
         _id: req.params.id,
         isActive:true
     })
-    .populate('categoryId','name')
-    .populate('subcategoryId','name');
+    .populate('categoryId', 'name slug')
+    .populate('subcategoryId', 'name slug');
 
     if(!product){
         return res.status(404).json({'message':'no product found'});

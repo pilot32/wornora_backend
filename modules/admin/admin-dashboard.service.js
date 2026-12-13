@@ -322,7 +322,10 @@ const updateAdminReviewStatusService = async (id, isActive) => {
         throw new ApiError(404, 'Review not found');
     }
 
-    await refreshProductRating(review.productId._id || review.productId);
+    const productId = review.productId?._id || review.productId;
+    if (productId) {
+        await refreshProductRating(productId);
+    }
     return review;
 };
 
@@ -332,7 +335,9 @@ const deleteAdminReviewService = async (id) => {
         throw new ApiError(404, 'Review not found');
     }
 
-    await refreshProductRating(review.productId);
+    if (review.productId) {
+        await refreshProductRating(review.productId);
+    }
     return { id: review._id, productId: review.productId };
 };
 

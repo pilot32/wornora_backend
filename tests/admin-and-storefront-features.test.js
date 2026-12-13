@@ -256,6 +256,20 @@ describe('Backend new features: profile, discovery, reviews, and admin managemen
             expect.anything(),
             { averageRating: 4.5, reviewCount: 2 }
         );
+
+        Review.findByIdAndUpdate.mockReturnValue({
+            populate: jest.fn().mockReturnValue({
+                populate: jest.fn().mockResolvedValue({
+                    _id: 'rev-orphan',
+                    productId: null,
+                    isActive: false,
+                }),
+            }),
+        });
+        await expect(updateAdminReviewStatusService('rev-orphan', false)).resolves.toMatchObject({
+            _id: 'rev-orphan',
+            isActive: false,
+        });
     });
 
     test('admin inventory management lists low stock and updates product stock', async () => {

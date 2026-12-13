@@ -37,6 +37,7 @@ jest.mock('../modules/returns/return.model', () => ({
     find: jest.fn(),
     findOne: jest.fn(),
     findById: jest.fn(),
+    updateMany: jest.fn(),
     countDocuments: jest.fn(),
 }));
 
@@ -88,7 +89,7 @@ const StockAdjustment = require('../modules/admin/stock-adjustment.model');
 const AuditLog = require('../modules/admin/audit-log.model');
 const { notifyAdminContactInquiry, notifyLowStockProduct, notifyReturnRequested, notifyReturnStatusUpdated } = require('../modules/notifications/order-notification.service');
 const { getAllCouponsService } = require('../modules/coupons/coupon.service');
-const { trackOrderService, updateOrderPaymentStatusService } = require('../modules/order/order.service');
+const { trackOrderService, updateOrderPaymentStatusService, updateOrderStatusService } = require('../modules/order/order.service');
 const { createReturnRequestService, updateReturnStatusService } = require('../modules/returns/return.service');
 const { updateAdminInventoryStockService, getAdminInventoryHistoryService, getAdminAuditLogsService } = require('../modules/admin/admin-dashboard.service');
 
@@ -393,5 +394,94 @@ describe('Storefront & Admin completeness features', () => {
         expect(updated.payment.status).toBe('PAID');
         expect(updated.payment.transactionId).toBe('COD-RCPT-1');
         expect(updated.payment.paidAt).toBeInstanceOf(Date);
+    });
+
+    test('updateReturnStatusService does not double-restore stock when order was already marked RETURNED', async () => {
+        const mockSession = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn().mockResolvedValue(),
+        };
+        mongoose.startSession.mockResolvedValue(mockSession);
+
+        const returnDoc = {
+            _id: 'ret-2',
+            orderId: 'ord-2',
+            orderNumber: 'ORD-200',
+            status: 'APPROVED',
+            inventoryRestored: false,
+            refundAmount: 1200,
+            items: [{ productId: 'prod-1', quantity: 1 }],
+            save: jest.fn().mockResolvedValue(),
+        };
+        const orderDoc = {
+            _id: 'ord-2',
+            orderNumber: 'ORD-200',
+            orderStatus: 'RETURNED',
+            grandTotal: 1200,
+            appliedCoupon: { code: 'WELCOME10' },
+            payment: { method: 'RAZORPAY', status: 'PAID' },
+            save: jest.fn().mockResolvedValue(),
+        };
+
+        ReturnRequest.findById.mockReturnValue({ session: jest.fn().mockResolvedValue(returnDoc) });
+        Order.findById.mockReturnValue({ session: jest.fn().mockResolvedValue(orderDoc) });
+        AuditLog.create.mockResolvedValue({});
+
+        const updated = await updateReturnStatusService(
+            'ret-2',
+            { status: 'REFUNDED', refundReference: 'RFND-200' },
+            { userId: '507f1f77bcf86cd799439011', email: 'admin@wornora.com' }
+        );
+
+        expect(Product.updateOne).not.toHaveBeenCalled();
+        expect(Coupon.findOneAndUpdate).not.toHaveBeenCalled();
+        expect(updated.inventoryRestored).toBe(true);
+        expect(orderDoc.payment.status).toBe('REFUNDED');
+    });
+
+    test('updateOrderStatusService marks open ReturnRequest inventoryRestored on DELIVERED -> RETURNED transition', async () => {
+        const mockSession = {
+            withTransaction: jest.fn(async (fn) => fn()),
+            endSession: jest.fn().mockResolvedValue(),
+        };
+        mongoose.startSession.mockResolvedValue(mockSession);
+
+        const orderDoc = {
+            _id: 'ord-3',
+            orderNumber: 'ORD-300',
+            orderStatus: 'DELIVERED',
+            appliedCoupon: { code: 'WELCOME10' },
+            orderItems: [{ productId: 'prod-1', quantity: 1 }],
+            payment: { method: 'COD', status: 'PAID' },
+            save: jest.fn().mockResolvedValue(),
+        };
+        Order.findById.mockReturnValue({ session: jest.fn().mockResolvedValue(orderDoc) });
+        Product.updateOne.mockResolvedValue({ modifiedCount: 1 });
+        Coupon.findOneAndUpdate.mockResolvedValue({ code: 'WELCOME10', usedCount: 0 });
+        ReturnRequest.updateMany.mockResolvedValue({ modifiedCount: 1 });
+        AuditLog.create.mockResolvedValue({});
+
+        await updateOrderStatusService(
+            'ord-3',
+            { orderStatus: 'RETURNED' },
+            { userId: '507f1f77bcf86cd799439011', email: 'admin@wornora.com' }
+        );
+
+        expect(ReturnRequest.updateMany).toHaveBeenCalledWith(
+            { orderId: 'ord-3', inventoryRestored: false },
+            { $set: { inventoryRestored: true } },
+            { session: mockSession }
+        );
+    });
+
+    test('getAllCouponsService supports scheduled alias for upcoming coupons', async () => {
+        Coupon.find.mockReturnValue({
+            sort: jest.fn().mockResolvedValue([{ code: 'UPCOMING20' }]),
+        });
+        const coupons = await getAllCouponsService({ status: 'scheduled' });
+        expect(coupons).toHaveLength(1);
+        expect(Coupon.find).toHaveBeenCalledWith(
+            expect.objectContaining({ startDate: { $gt: expect.any(Date) } })
+        );
     });
 });

@@ -23,6 +23,10 @@ const getCustomerProductsSchema = Joi.object({
         .optional(),
     featured: Joi.boolean()
         .optional(),
+    newArrival: Joi.boolean()
+        .optional(),
+    onSale: Joi.boolean()
+        .optional(),
     inStock: Joi.boolean()
         .optional(),
     page: Joi.number()
@@ -67,7 +71,7 @@ const getCustomerProductsSchema = Joi.object({
         .max(5)
         .optional(),
     sortBy: Joi.string()
-        .valid('price', 'name', 'createdAt', 'averageRating', 'reviewCount', 'discount')
+        .valid('price', 'name', 'createdAt', 'averageRating', 'reviewCount', 'discount', 'featured', 'newest')
         .default('createdAt')
         .optional(),
     sortOrder: Joi.string()

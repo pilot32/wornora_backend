@@ -419,6 +419,12 @@ const getAllProductsSchema = Joi.object({
         'boolean.base': 'featured must be a boolean value'
     }),
 
+    newArrival: Joi.boolean()
+    .optional()
+    .messages({
+        'boolean.base': 'newArrival must be a boolean value'
+    }),
+
     isActive: Joi.boolean()
     .optional()
     .messages({

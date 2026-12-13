@@ -150,7 +150,11 @@ const updateReturnStatusService = async (returnId, data, actor = null) => {
                 throw new ApiError(404, 'Linked order not found');
             }
 
-            const shouldRestoreInventory = ['RECEIVED', 'REFUNDED'].includes(data.status) && !returnRequest.inventoryRestored;
+            const shouldRestoreInventory = (
+                ['RECEIVED', 'REFUNDED'].includes(data.status) &&
+                !returnRequest.inventoryRestored &&
+                order.orderStatus !== ORDER_STATUS.RETURNED
+            );
             if (shouldRestoreInventory) {
                 const itemsToRestore = returnRequest.items?.length ? returnRequest.items : order.orderItems;
                 for (const item of itemsToRestore) {
@@ -168,6 +172,11 @@ const updateReturnStatusService = async (returnId, data, actor = null) => {
                     }
                 }
                 returnRequest.inventoryRestored = true;
+            } else if (
+                ['RECEIVED', 'REFUNDED'].includes(data.status) &&
+                order.orderStatus === ORDER_STATUS.RETURNED
+            ) {
+                returnRequest.inventoryRestored = true;
             }
 
             returnRequest.status = data.status;
@@ -183,10 +192,14 @@ const updateReturnStatusService = async (returnId, data, actor = null) => {
 
             if (data.status === 'REJECTED') {
                 returnRequest.refundStatus = 'NOT_APPLICABLE';
-                returnRequest.processedAt = new Date();
+                if (!returnRequest.processedAt) {
+                    returnRequest.processedAt = new Date();
+                }
             } else if (data.status === 'REFUNDED') {
                 returnRequest.refundStatus = 'PROCESSED';
-                returnRequest.processedAt = new Date();
+                if (!returnRequest.processedAt) {
+                    returnRequest.processedAt = new Date();
+                }
                 order.payment.status = PAYMENT_STATUS.REFUNDED;
             }
 

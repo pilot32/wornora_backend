@@ -81,7 +81,7 @@ const idParamSchema = Joi.object({
 });
 
 const getAllCouponsSchema = Joi.object({
-    status: Joi.string().valid('all', 'active', 'inactive', 'expired', 'upcoming').default('all').optional(),
+    status: Joi.string().valid('all', 'active', 'inactive', 'expired', 'upcoming', 'scheduled').default('all').optional(),
     search: Joi.string().trim().allow('').optional(),
     page: Joi.number().integer().min(1).optional(),
     limit: Joi.number().integer().min(1).max(100).optional(),

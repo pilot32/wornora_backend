@@ -25,6 +25,8 @@ const getAllProducts = async (req,res)=>{
             subcategory,
             search,
             featured,
+            newArrival,
+            onSale,
             inStock,
             style,
             color,
@@ -62,6 +64,9 @@ const getAllProducts = async (req,res)=>{
         if(featured !== undefined){
             filter.featured = featured;
         }
+        if(newArrival !== undefined){
+            filter.newArrival = newArrival;
+        }
         if(style){
             filter.style = { $regex: `^${escapeRegex(style)}$`, $options: 'i' };
         }
@@ -92,6 +97,7 @@ const getAllProducts = async (req,res)=>{
                 { 'colors.name': { $regex: escapedSearch, $options: 'i' } }
             ];
         }
+        const exprConditions = [];
         if(minPrice !== undefined || maxPrice !== undefined){
             const effectivePriceExpr = {
                 $cond: [
@@ -100,10 +106,22 @@ const getAllProducts = async (req,res)=>{
                     '$price'
                 ]
             };
-            const priceConditions = [];
-            if(minPrice !== undefined) priceConditions.push({ $gte: [effectivePriceExpr, Number(minPrice)] });
-            if(maxPrice !== undefined) priceConditions.push({ $lte: [effectivePriceExpr, Number(maxPrice)] });
-            filter.$expr = priceConditions.length === 1 ? priceConditions[0] : { $and: priceConditions };
+            if(minPrice !== undefined) exprConditions.push({ $gte: [effectivePriceExpr, Number(minPrice)] });
+            if(maxPrice !== undefined) exprConditions.push({ $lte: [effectivePriceExpr, Number(maxPrice)] });
+        }
+        if(onSale === true){
+            exprConditions.push({
+                $and: [
+                    { $ne: ['$discountedPrice', null] },
+                    { $gt: ['$discountedPrice', 0] },
+                    { $lt: ['$discountedPrice', '$price'] }
+                ]
+            });
+        }
+        if(exprConditions.length === 1){
+            filter.$expr = exprConditions[0];
+        } else if (exprConditions.length > 1){
+            filter.$expr = { $and: exprConditions };
         }
 
         let products;
@@ -162,7 +180,15 @@ const getAllProducts = async (req,res)=>{
             total = countResult;
         } else {
             const sort = {};
-            sort[sortBy] = sortOrder === 'asc' ? 1 : -1;
+            if (sortBy === 'featured') {
+                sort.featured = -1;
+                sort.createdAt = -1;
+            } else if (sortBy === 'newest') {
+                sort.newArrival = -1;
+                sort.createdAt = -1;
+            } else {
+                sort[sortBy] = sortOrder === 'asc' ? 1 : -1;
+            }
 
             [products, total] = await Promise.all([
                 Product.find(filter)
@@ -217,7 +243,7 @@ const getNewArrivals = async(req,res)=>{
         const products = await Product.find({isActive: true})
         .populate('categoryId', 'name slug')
         .populate('subcategoryId', 'name slug')
-        .sort({createdAt:-1})
+        .sort({newArrival:-1, createdAt:-1})
         .limit(12);
         res.status(200).json({products});
     }

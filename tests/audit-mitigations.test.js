@@ -31,6 +31,7 @@ jest.mock('../modules/coupons/coupon.model', () => ({
 }));
 
 jest.mock('../modules/order/order.model', () => ({
+    find: jest.fn(),
     findOne: jest.fn(),
     countDocuments: jest.fn(),
     aggregate: jest.fn(),
@@ -52,8 +53,8 @@ const User = require('../modules/users/user.models');
 const { createMockShippingProvider } = require('../modules/shipping/providers/mock-shipping.provider');
 const { deleteCategoryByIdService } = require('../modules/categories/category.service');
 const { assertCouponValidForOrderCompletion } = require('../modules/coupons/coupon.service');
-const { cancelPendingRazorpayOrderService } = require('../modules/order/order.service');
-const { getAllProducts, getProductById, getAvailableCoupons } = require('../modules/customer/customer.controller');
+const { cancelPendingRazorpayOrderService, getMyOrdersService } = require('../modules/order/order.service');
+const { getAllProducts, getNewArrivals, getProductById, getAvailableCoupons } = require('../modules/customer/customer.controller');
 
 const createMockRes = () => {
     const res = {};
@@ -244,5 +245,53 @@ describe('Audit & checkout mitigations', () => {
         expect(updated.payment.status).toBe('FAILED');
         expect(updated.payment.failureReason).toBe('Payment cancelled by customer');
         expect(pendingOrder.save).toHaveBeenCalled();
+    });
+
+    test('getMyOrdersService excludes abandoned PENDING Razorpay attempts', async () => {
+        const leanMock = jest.fn().mockResolvedValue([{ _id: 'ord-cod', orderStatus: 'PLACED' }]);
+        const selectMock = jest.fn().mockReturnValue({ lean: leanMock });
+        const sortMock = jest.fn().mockReturnValue({ select: selectMock });
+        Order.find.mockReturnValue({ sort: sortMock });
+
+        const orders = await getMyOrdersService('507f1f77bcf86cd799439011');
+        expect(Order.find).toHaveBeenCalledWith({
+            userId: '507f1f77bcf86cd799439011',
+            orderStatus: { $ne: 'PENDING' },
+        });
+        expect(orders).toHaveLength(1);
+    });
+
+    test('customer getAllProducts supports onSale, newArrival, featured sort, and getNewArrivals prioritizes newArrival', async () => {
+        const queryChain = {
+            skip: jest.fn().mockReturnThis(),
+            limit: jest.fn().mockReturnThis(),
+            populate: jest.fn().mockReturnThis(),
+            sort: jest.fn().mockResolvedValue([]),
+        };
+        Product.find.mockReturnValue(queryChain);
+        Product.countDocuments.mockResolvedValue(0);
+
+        const res = createMockRes();
+        await getAllProducts(
+            { query: { newArrival: true, onSale: true, minPrice: 500, sortBy: 'featured' } },
+            res
+        );
+
+        const usedFilter = Product.find.mock.calls[0][0];
+        expect(usedFilter.newArrival).toBe(true);
+        expect(usedFilter.$expr.$and).toHaveLength(2);
+        expect(queryChain.sort).toHaveBeenCalledWith({ featured: -1, createdAt: -1 });
+        expect(res.status).toHaveBeenCalledWith(200);
+
+        const newArrivalsChain = {
+            populate: jest.fn().mockReturnThis(),
+            sort: jest.fn().mockReturnThis(),
+            limit: jest.fn().mockResolvedValue([]),
+        };
+        Product.find.mockReturnValue(newArrivalsChain);
+        const arrivalsRes = createMockRes();
+        await getNewArrivals({}, arrivalsRes);
+        expect(newArrivalsChain.sort).toHaveBeenCalledWith({ newArrival: -1, createdAt: -1 });
+        expect(arrivalsRes.status).toHaveBeenCalledWith(200);
     });
 });

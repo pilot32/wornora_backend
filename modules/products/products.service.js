@@ -97,6 +97,7 @@ const getAllProductsService = async (query) => {
         categoryId,
         subcategoryId,
         featured,
+        newArrival,
         isActive,
         page = 1,
         limit = 10,
@@ -115,6 +116,7 @@ const getAllProductsService = async (query) => {
     if (categoryId) filter.categoryId = categoryId;
     if (subcategoryId) filter.subcategoryId = subcategoryId;
     if (featured !== undefined) filter.featured = parseBooleanFilter(featured);
+    if (newArrival !== undefined) filter.newArrival = parseBooleanFilter(newArrival);
     if (isActive !== undefined) filter.isActive = parseBooleanFilter(isActive);
     if (style) filter.style = { $regex: `^${escapeRegex(style)}$`, $options: 'i' };
     if (color) filter['colors.name'] = { $regex: `^${escapeRegex(color)}$`, $options: 'i' };

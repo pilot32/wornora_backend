@@ -98,7 +98,7 @@ const getAllCouponsService = async (query = {}) => {
         andConditions.push({ isActive: false });
     } else if (status === 'expired') {
         andConditions.push({ expiryDate: { $lt: now } });
-    } else if (status === 'upcoming') {
+    } else if (status === 'upcoming' || status === 'scheduled') {
         andConditions.push({ startDate: { $gt: now } });
     }
 

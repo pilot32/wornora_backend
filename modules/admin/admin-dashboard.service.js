@@ -245,7 +245,7 @@ const getAdminCustomerByIdService = async (id) => {
 
     const [addresses, orders] = await Promise.all([
         Address.find({ userId: id }).sort({ isDefault: -1, updatedAt: -1 }).lean(),
-        Order.find({ userId: id }).sort({ createdAt: -1 }).limit(25).lean(),
+        Order.find({ userId: id, orderStatus: { $ne: ORDER_STATUS.PENDING } }).sort({ createdAt: -1 }).limit(25).lean(),
     ]);
 
     return {

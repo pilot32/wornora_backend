@@ -1,7 +1,11 @@
 const Category = require('./category.model');
+const Subcategory = require('../subcategories/subcategory.model');
+const Product = require('../products/products.model');
 const slugify = require('slugify');
 const ApiError = require('../../utils/apiError');
 
+
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const createCategoryService = async (data) => {
     const generatedSlug = data.slug
@@ -45,7 +49,7 @@ const getAllCategoryService = async (query) => {
     }
     if (search) {
         filter.name = {
-            $regex: search,
+            $regex: escapeRegex(search.trim()),
             $options: 'i'
         };
     }
@@ -53,14 +57,22 @@ const getAllCategoryService = async (query) => {
     const categories = await Category.find(filter)
         .sort({ createdAt: -1 });
 
-    if (!categories || categories.length === 0) {
-        throw new ApiError(404, 'No categories found');
-    }
-
     return categories;
 };
 
 const deleteCategoryByIdService = async (id) => {
+    const [subcategoryExists, productExists] = await Promise.all([
+        Subcategory.exists({ categoryId: id }),
+        Product.exists({ categoryId: id })
+    ]);
+
+    if (subcategoryExists || productExists) {
+        throw new ApiError(
+            400,
+            'Cannot delete category while subcategories or products belong to it. Deactivate it or reassign them first.'
+        );
+    }
+
     const category = await Category.findByIdAndDelete(id);
 
     if (!category) {

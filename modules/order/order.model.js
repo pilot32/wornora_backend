@@ -156,6 +156,16 @@ const shippingQuoteSchema = new mongoose.Schema({
         default: null,
         min: 0
     },
+    shippingFee: {
+        type: Number,
+        default: 0,
+        min: 0
+    },
+    codFee: {
+        type: Number,
+        default: 0,
+        min: 0
+    },
     estimatedDeliveryDays: {
         min: {
             type: Number,
@@ -315,7 +325,11 @@ const orderSchema = new mongoose.Schema({
 // order, even when both requests reach the server concurrently.
 orderSchema.index(
     { userId: 1, checkoutRequestId: 1 },
-    { unique: true, sparse: true }
+    {
+        name: 'unique_checkout_request',
+        unique: true,
+        partialFilterExpression: { checkoutRequestId: { $type: 'string' } },
+    }
 );
 
 module.exports = mongoose.model('Order', orderSchema);

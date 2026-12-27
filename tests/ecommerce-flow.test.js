@@ -13,6 +13,7 @@ const Address = require('../modules/address/address.model');
 const Cart = require('../modules/cart/cart.model');
 const Coupon = require('../modules/coupons/coupon.model');
 const Order = require('../modules/order/order.model');
+const { migrateCheckoutIndex } = require('../utils/migrateCheckoutIndex');
 
 // This suite creates and deletes database records. Never fall back to the
 // application's database URI: a missing test setting must fail safely.
@@ -64,6 +65,11 @@ beforeAll(async () => {
     if (!mongoUri) {
         throw new Error('Full API smoke tests require MONGO_TEST_URI. Refusing to use MONGO_DB_URI.');
     }
+    const testDatabase = new URL(mongoUri).pathname;
+    const applicationDatabase = process.env.MONGO_DB_URI ? new URL(process.env.MONGO_DB_URI).pathname : '';
+    if (!testDatabase || testDatabase === '/' || testDatabase === applicationDatabase) {
+        throw new Error('Integration tests require an explicitly named database distinct from the application database.');
+    }
 
     previousEmailProvider = process.env.EMAIL_PROVIDER;
     process.env.EMAIL_PROVIDER = 'console';
@@ -87,6 +93,17 @@ afterAll(async () => {
 }, 30000);
 
 describe('e-commerce API smoke flow', () => {
+    test('migrates legacy checkout index while preserving unique keyed requests', async () => {
+        const collection = mongoose.connection.db.collection('checkout_index_migration_test');
+        await collection.createIndex({ userId: 1, checkoutRequestId: 1 }, { unique: true, sparse: true });
+        await collection.insertOne({ userId: 'customer', checkoutRequestId: 'existing' });
+        const result = await migrateCheckoutIndex(collection);
+        expect(result.removedLegacy).toBe(true);
+        await collection.insertMany([{ userId: 'customer' }, { userId: 'customer' }]);
+        await expect(collection.insertOne({ userId: 'customer', checkoutRequestId: 'existing' }))
+            .rejects.toMatchObject({ code: 11000 });
+        expect((await migrateCheckoutIndex(collection)).removedLegacy).toBe(false);
+    });
     test('completes the customer, catalog, cart, order, and cancellation flow', async () => {
         const customerEmail = `${marker.toLowerCase()}-customer@example.com`;
         const adminEmail = `${marker.toLowerCase()}-admin@example.com`;
@@ -138,7 +155,24 @@ describe('e-commerce API smoke flow', () => {
         expect(response.status).toBe(201);
         subcategoryId = response.body.data._id;
 
-        const createProduct = (name, slug, stock) => request(app)
+        const incompleteProduct = {
+            name: `${marker} Draft`, categoryId, subcategoryId,
+            description: 'An incomplete draft for testing publish validation.', price: 1000,
+        };
+        response = await request(app).post('/api/products').set(auth(adminToken)).send(incompleteProduct);
+        expect(response.status).toBe(400);
+        expect(response.body.message).toMatch(/primary image/i);
+
+        response = await request(app).post('/api/products').set(auth(adminToken))
+            .send({ ...incompleteProduct, images: ['https://example.com/product.jpg'], isActive: false });
+        expect(response.status).toBe(201);
+        const draftId = response.body.data._id;
+        response = await request(app).patch(`/api/products/${draftId}/status`).set(auth(adminToken))
+            .send({ isActive: true });
+        expect(response.status).toBe(400);
+        expect(response.body.message).toMatch(/named color/i);
+
+        const createProduct = (name, slug, stock, attributes = {}) => request(app)
             .post('/api/products')
             .set(auth(adminToken))
             .send({
@@ -150,6 +184,9 @@ describe('e-commerce API smoke flow', () => {
                 price: 1000,
                 discountedPrice: 800,
                 stock,
+                images: ['https://example.com/product.jpg'],
+                colors: [{ name: 'Red' }],
+                ...attributes,
                 shippingDimensions: {
                     weightKg: 0.25,
                     lengthCm: 20,
@@ -158,13 +195,19 @@ describe('e-commerce API smoke flow', () => {
                 }
             });
 
-        response = await createProduct(`${marker} Product One`, `${marker.toLowerCase()}-product-one`, 5);
+        response = await createProduct(`${marker} Product One`, `${marker.toLowerCase()}-product-one`, 5, {
+            sizes: ['S', 'M'],
+            sizeStock: [{ size: 'S', quantity: 5 }, { size: 'M', quantity: 0 }],
+        });
         expect(response.status).toBe(201);
         productId = response.body.data._id;
 
         response = await request(app).get(`/api/customer/products?search=${encodeURIComponent(marker)}`);
         expect(response.status).toBe(200);
         expect(response.body.products.some((product) => product._id === productId)).toBe(true);
+        response = await request(app).get(`/api/customer/products?search=${encodeURIComponent(marker)}&size=M&inStock=true`);
+        expect(response.status).toBe(200);
+        expect(response.body.products).toHaveLength(0);
 
         response = await request(app)
             .post('/api/addresses')
@@ -197,7 +240,13 @@ describe('e-commerce API smoke flow', () => {
         response = await request(app)
             .post('/api/cart/add')
             .set(auth(customerToken))
-            .send({ productId, quantity: 2 });
+            .send({ productId, quantity: 1, selectedSize: 'M' });
+        expect(response.status).toBe(400);
+
+        response = await request(app)
+            .post('/api/cart/add')
+            .set(auth(customerToken))
+            .send({ productId, quantity: 2, selectedSize: 'S' });
         expect(response.status).toBe(200);
         expect(response.body.cart.items).toHaveLength(1);
         expect(response.body.summary.subtotal).toBe(1600);
@@ -250,6 +299,8 @@ describe('e-commerce API smoke flow', () => {
         expect(await Order.countDocuments({ userId: customer._id })).toBe(1);
 
         expect((await Product.findById(productId)).stock).toBe(3);
+        expect((await Product.findById(productId)).sizeStock.map(({ quantity }) => quantity)).toEqual([3, 0]);
+        expect((await Coupon.findOne({ code: couponCode })).usedCount).toBe(1);
         expect((await Cart.findOne({ userId: customer._id })).items).toHaveLength(0);
         expect(await Order.exists({ _id: firstOrderId, userId: customer._id })).toBeTruthy();
 
@@ -280,14 +331,16 @@ describe('e-commerce API smoke flow', () => {
             .send({ orderStatus: 'DELIVERED' });
         expect(response.status).toBe(400);
 
-        response = await createProduct(`${marker} Product Two`, `${marker.toLowerCase()}-product-two`, 1);
+        response = await createProduct(`${marker} Product Two`, `${marker.toLowerCase()}-product-two`, 1, {
+            sizes: ['S'], sizeStock: [{ size: 'S', quantity: 1 }],
+        });
         expect(response.status).toBe(201);
         const secondProductId = response.body.data._id;
 
         response = await request(app)
             .post('/api/cart/add')
             .set(auth(customerToken))
-            .send({ productId: secondProductId, quantity: 1 });
+            .send({ productId: secondProductId, quantity: 1, selectedSize: 'S' });
         expect(response.status).toBe(200);
 
         response = await request(app)
@@ -305,5 +358,40 @@ describe('e-commerce API smoke flow', () => {
         expect(response.status).toBe(200);
         expect(response.body.data.order.orderStatus).toBe('CANCELLED');
         expect((await Product.findById(secondProductId)).stock).toBe(1);
+        expect((await Product.findById(secondProductId)).sizeStock[0].quantity).toBe(1);
     }, 60000);
+
+    test('concurrent and repeated payment verification commits stock once in a real transaction', async () => {
+        const snapshot = (await Order.findById(firstOrderId)).toObject();
+        delete snapshot._id;
+        delete snapshot.__v;
+        delete snapshot.checkoutRequestId;
+        snapshot.orderNumber = `${marker}-PAYMENT`;
+        snapshot.orderStatus = 'PENDING';
+        snapshot.appliedCoupon = { code: null };
+        snapshot.discountAmount = 0;
+        snapshot.grandTotal = snapshot.subTotal + snapshot.deliveryCharges;
+        snapshot.payment = {
+            method: 'RAZORPAY', status: 'PENDING',
+            paymentDetails: { razorpayOrderId: 'order_local_integration' },
+        };
+        const pending = await Order.create(snapshot);
+        const before = (await Product.findById(productId)).stock;
+        const payload = {
+            orderId: String(pending._id),
+            razorpayOrderId: 'order_local_integration',
+            razorpayPaymentId: 'pay_local_integration',
+            razorpaySignature: crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+                .update('order_local_integration|pay_local_integration').digest('hex'),
+        };
+        const verify = () => request(app).post('/api/payments/razorpay/verify')
+            .set(auth(customerToken)).send(payload);
+        const responses = await Promise.all([verify(), verify()]);
+        expect(responses.map((response) => response.status)).toEqual([200, 200]);
+        expect((await verify()).status).toBe(200);
+        expect((await Product.findById(productId)).stock).toBe(before - 2);
+        expect((await Product.findById(productId)).sizeStock.map(({ quantity }) => quantity)).toEqual([before - 2, 0]);
+        expect((await Order.findById(pending._id)).payment.status).toBe('PAID');
+        expect((await Cart.findOne({ userId: customer._id })).items).toHaveLength(0);
+    }, 30000);
 });

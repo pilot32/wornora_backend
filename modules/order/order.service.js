@@ -1,11 +1,16 @@
+const { availableStock, changeOrderStock } = require('../products/size-stock');
 const mongoose = require('mongoose');
 const Order = require('./order.model');
 const Cart = require('../cart/cart.model');
 const Product = require('../products/products.model');
 const User = require('../users/user.models');
+const ReturnRequest = require('../returns/return.model');
 const { getAddressByIdService } = require('../address/address.service');
 const {
-    validateCouponForCartService
+    validateCouponForCartService,
+    incrementCouponUsage,
+    decrementCouponUsage,
+    assertCouponValidForOrderCompletion
 } = require('../coupons/coupon.service');
 const { quoteCartShipment } = require('../shipping/shipping.service');
 const {
@@ -20,13 +25,21 @@ const ApiError = require('../../utils/apiError');
 const {
     notifyOrderPlaced,
     notifyOrderStatusChanged,
+    notifyOrderCancelledByCustomer,
 } = require('../notifications/order-notification.service');
+const { logAdminAction } = require('../admin/audit.service');
 
-const getEffectivePrice = (product) => product.discountedPrice ?? product.price;
+const getEffectivePrice = (product) => (
+    product.discountedPrice != null && product.discountedPrice > 0
+        ? product.discountedPrice
+        : product.price
+);
 const roundCurrency = (value) => Math.round(value * 100) / 100;
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const STOCK_RESTORE_STATUSES = [ORDER_STATUS.PLACED, ORDER_STATUS.CONFIRMED];
 const FINAL_STATUSES = [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED];
 const STATUS_TRANSITIONS = {
+    [ORDER_STATUS.PENDING]: [ORDER_STATUS.CANCELLED],
     [ORDER_STATUS.PLACED]: [ORDER_STATUS.CONFIRMED, ORDER_STATUS.CANCELLED],
     [ORDER_STATUS.CONFIRMED]: [ORDER_STATUS.SHIPPED, ORDER_STATUS.CANCELLED],
     [ORDER_STATUS.SHIPPED]: [ORDER_STATUS.OUT_FOR_DELIVERY, ORDER_STATUS.DELIVERED],
@@ -80,6 +93,8 @@ const buildShippingQuoteSnapshot = (quote) => ({
     courierId: quote.recommendedCourier.courierId,
     courierName: quote.recommendedCourier.courierName,
     chargeableWeightKg: quote.shipment.chargeableWeightKg,
+    shippingFee: quote.recommendedCourier.shippingFee ?? quote.deliveryCharge ?? 0,
+    codFee: quote.recommendedCourier.codFee ?? 0,
     estimatedDeliveryDays: quote.recommendedCourier.estimatedDeliveryDays,
     isEstimated: quote.isEstimated,
     quotedAt: new Date()
@@ -91,6 +106,7 @@ const validateCartItems = (cart) => {
     }
 
     const productQuantities = new Map();
+    const sizeQuantities = new Map();
     cart.items.forEach((item) => {
         const product = item.productId;
 
@@ -105,7 +121,16 @@ const validateCartItems = (cart) => {
         if (product.sizes?.length && !product.sizes.includes(item.selectedSize)) {
             throw new ApiError(400, `Choose an available size for ${product.name} before checkout`);
         }
+        if (item.selectedColor && !product.colors?.some((color) => color.name === item.selectedColor)) {
+            throw new ApiError(400, `Selected colour for ${product.name} is no longer available`);
+        }
         const productKey = product._id.toString();
+        const sizeKey = JSON.stringify([productKey, item.selectedSize || '']);
+        const sizeQuantity = (sizeQuantities.get(sizeKey) || 0) + item.quantity;
+        sizeQuantities.set(sizeKey, sizeQuantity);
+        if (Array.isArray(product.sizeStock) && sizeQuantity > availableStock(product, item.selectedSize)) {
+            throw new ApiError(400, `Insufficient stock for ${product.name} in size ${item.selectedSize}`);
+        }
         const totalQuantity = (productQuantities.get(productKey) || 0) + item.quantity;
         productQuantities.set(productKey, totalQuantity);
         if (product.stock < totalQuantity) {
@@ -156,6 +181,9 @@ const getCheckoutDetails = async (userId, data, paymentMethod) => {
     if (!user) {
         throw new ApiError(404, 'User not found');
     }
+    if (user.isBlocked) {
+        throw new ApiError(403, 'Your account has been suspended. Please contact support.');
+    }
 
     validateCartItems(cart);
 
@@ -169,7 +197,7 @@ const getCheckoutDetails = async (userId, data, paymentMethod) => {
     let discountAmount = 0;
 
     if (cart.appliedCoupon) {
-        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal);
+        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal, new Date(), userId);
         appliedCoupon = {
             code: couponResult.coupon.code,
             discountType: couponResult.coupon.discountType,
@@ -227,6 +255,9 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
     if (!user) {
         throw new ApiError(404, 'User not found');
     }
+    if (user.isBlocked) {
+        throw new ApiError(403, 'Your account has been suspended. Please contact support.');
+    }
 
     validateCartItems(cart);
 
@@ -240,7 +271,7 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
     let discountAmount = 0;
 
     if (cart.appliedCoupon) {
-        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal);
+        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal, new Date(), userId);
         appliedCoupon = {
             code: couponResult.coupon.code,
             discountType: couponResult.coupon.discountType,
@@ -257,7 +288,7 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
     });
     const deliveryCharges = shippingQuote.deliveryCharge;
     const tax = 0;
-    const grandTotal = Math.max(subTotal - discountAmount + deliveryCharges + tax, 0);
+    const grandTotal = roundCurrency(Math.max(subTotal - discountAmount + deliveryCharges + tax, 0));
     const orderNumber = await createUniqueOrderNumber();
 
     const session = await mongoose.startSession();
@@ -267,19 +298,17 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
 
         await session.withTransaction(async () => {
             for (const item of cart.items) {
-                const updateResult = await Product.updateOne(
-                    {
-                        _id: item.productId._id,
-                        stock: { $gte: item.quantity },
-                        isActive: true
-                    },
-                    { $inc: { stock: -item.quantity } },
-                    { session }
-                );
+                const updateResult = await changeOrderStock(Product, {
+                    productId: item.productId._id, selectedSize: item.selectedSize, quantity: item.quantity,
+                }, session);
 
                 if (updateResult.modifiedCount !== 1) {
                     throw new ApiError(400, `${item.productId.name} is no longer available in the requested quantity`);
                 }
+            }
+
+            if (appliedCoupon.code) {
+                await incrementCouponUsage(appliedCoupon.code, session);
             }
 
             const [order] = await Order.create([{
@@ -355,6 +384,9 @@ const createRazorpayPaymentOrderService = async (userId, data, checkoutRequestId
     const checkout = await getCheckoutDetails(userId, data, paymentMethod);
     const orderNumber = await createUniqueOrderNumber();
     const amountInPaise = Math.round(checkout.grandTotal * 100);
+    if (amountInPaise < 100) {
+        throw new ApiError(400, 'Online payment requires an order total of at least Rs. 1');
+    }
     const { razorpayOrder, keyId } = await createRazorpayOrder({
         amount: amountInPaise,
         receipt: orderNumber,
@@ -406,6 +438,15 @@ const createRazorpayPaymentOrderService = async (userId, data, checkoutRequestId
     return buildRazorpayPaymentOrderResponse(order, keyId);
 };
 
+const isCompletedRazorpayPayment = (order, data) => (
+    order?.payment?.method === PAYMENT_METHODS.RAZORPAY
+    && order.payment.status === PAYMENT_STATUS.PAID
+    && order.payment.transactionId === data.razorpayPaymentId
+    && order.payment.paymentDetails?.razorpayOrderId === data.razorpayOrderId
+    && order.payment.paymentDetails?.razorpayPaymentId === data.razorpayPaymentId
+    && order.payment.paymentDetails?.razorpaySignatureVerified === true
+);
+
 const verifyRazorpayPaymentService = async (userId, data) => {
     const paymentOrder = await Order.findOne({ _id: data.orderId, userId });
 
@@ -415,8 +456,6 @@ const verifyRazorpayPaymentService = async (userId, data) => {
 
     if (
         paymentOrder.payment.method !== PAYMENT_METHODS.RAZORPAY
-        || paymentOrder.payment.status !== PAYMENT_STATUS.PENDING
-        || paymentOrder.orderStatus !== ORDER_STATUS.PENDING
     ) {
         throw new ApiError(400, 'This payment order cannot be verified');
     }
@@ -431,31 +470,42 @@ const verifyRazorpayPaymentService = async (userId, data) => {
         throw new ApiError(400, 'Razorpay payment signature verification failed');
     }
 
+    // A lost HTTP response must not turn a successfully paid order into an error.
+    // Ownership, gateway order ID and signature have all been checked above.
+    if (isCompletedRazorpayPayment(paymentOrder, data)) return paymentOrder;
+    if (paymentOrder.payment.status !== PAYMENT_STATUS.PENDING || paymentOrder.orderStatus !== ORDER_STATUS.PENDING) {
+        throw new ApiError(400, 'This payment order cannot be verified');
+    }
+
     const session = await mongoose.startSession();
 
     try {
         let verifiedOrder;
+        let completedNow = false;
 
         await session.withTransaction(async () => {
+            // MongoDB may rerun this callback after a concurrent write conflict.
+            completedNow = false;
             const order = await Order.findOne({ _id: data.orderId, userId }).session(session);
+            if (isCompletedRazorpayPayment(order, data)) {
+                verifiedOrder = order;
+                return;
+            }
             if (!order || order.payment.status !== PAYMENT_STATUS.PENDING || order.orderStatus !== ORDER_STATUS.PENDING) {
                 throw new ApiError(400, 'This payment order has already been processed');
             }
 
             for (const item of order.orderItems) {
-                const updateResult = await Product.updateOne(
-                    {
-                        _id: item.productId,
-                        stock: { $gte: item.quantity },
-                        isActive: true
-                    },
-                    { $inc: { stock: -item.quantity } },
-                    { session }
-                );
+                const updateResult = await changeOrderStock(Product, item, session);
 
                 if (updateResult.modifiedCount !== 1) {
                     throw new ApiError(400, `${item.name} is no longer available in the requested quantity`);
                 }
+            }
+
+            if (order.appliedCoupon?.code) {
+                await assertCouponValidForOrderCompletion(order.appliedCoupon.code, userId, order._id, session, order.subTotal);
+                await incrementCouponUsage(order.appliedCoupon.code, session);
             }
 
             order.orderStatus = ORDER_STATUS.PLACED;
@@ -477,17 +527,41 @@ const verifyRazorpayPaymentService = async (userId, data) => {
             );
 
             verifiedOrder = order;
+            completedNow = true;
         });
 
-        notifyOrderPlaced(verifiedOrder);
+        if (completedNow) notifyOrderPlaced(verifiedOrder);
         return verifiedOrder;
     } finally {
         await session.endSession();
     }
 };
 
+const cancelPendingRazorpayOrderService = async (userId, data) => {
+    const order = await Order.findOne({ _id: data.orderId, userId });
+
+    if (!order) {
+        throw new ApiError(404, 'Payment order not found');
+    }
+
+    if (
+        order.payment?.method !== PAYMENT_METHODS.RAZORPAY
+        || order.payment?.status !== PAYMENT_STATUS.PENDING
+        || order.orderStatus !== ORDER_STATUS.PENDING
+    ) {
+        throw new ApiError(400, 'Only pending Razorpay checkout attempts can be cancelled here');
+    }
+
+    order.orderStatus = ORDER_STATUS.CANCELLED;
+    order.payment.status = PAYMENT_STATUS.FAILED;
+    order.payment.failureReason = (data.reason || 'Payment cancelled by customer').trim().slice(0, 300);
+    await order.save();
+
+    return order;
+};
+
 const getMyOrdersService = async (userId) => {
-    return Order.find({ userId })
+    return Order.find({ userId, orderStatus: { $ne: ORDER_STATUS.PENDING } })
         .sort({ createdAt: -1 })
         .select('-adminNote')
         .lean();
@@ -525,10 +599,12 @@ const getAllOrdersService = async (query) => {
     }
 
     if (search) {
+        const escaped = escapeRegex(search.trim());
         filter.$or = [
-            { orderNumber: { $regex: search, $options: 'i' } },
-            { 'shippingAddress.email': { $regex: search, $options: 'i' } },
-            { 'shippingAddress.phone': { $regex: search, $options: 'i' } }
+            { orderNumber: { $regex: escaped, $options: 'i' } },
+            { 'shippingAddress.fullName': { $regex: escaped, $options: 'i' } },
+            { 'shippingAddress.email': { $regex: escaped, $options: 'i' } },
+            { 'shippingAddress.phone': { $regex: escaped, $options: 'i' } }
         ];
     }
 
@@ -574,12 +650,14 @@ const validateStatusTransition = (currentStatus, nextStatus) => {
     }
 };
 
-const updateOrderStatusService = async (id, data) => {
+const updateOrderStatusService = async (id, data, actor = null) => {
     const session = await mongoose.startSession();
 
     try {
         let updatedOrder;
         let statusChanged = false;
+        let trackingChanged = false;
+        let previousStatus = null;
 
         await session.withTransaction(async () => {
             const order = await Order.findById(id).session(session);
@@ -588,17 +666,35 @@ const updateOrderStatusService = async (id, data) => {
                 throw new ApiError(404, 'Order not found');
             }
 
+            previousStatus = order.orderStatus;
             validateStatusTransition(order.orderStatus, data.orderStatus);
             statusChanged = order.orderStatus !== data.orderStatus;
+            const prevTrackingNumber = order.trackingNumber || null;
+            const prevTrackingUrl = order.trackingUrl || null;
 
             if (
-                data.orderStatus === ORDER_STATUS.CANCELLED &&
-                STOCK_RESTORE_STATUSES.includes(order.orderStatus)
+                (data.orderStatus === ORDER_STATUS.CANCELLED &&
+                    STOCK_RESTORE_STATUSES.includes(order.orderStatus)) ||
+                (data.orderStatus === ORDER_STATUS.RETURNED &&
+                    order.orderStatus === ORDER_STATUS.DELIVERED)
             ) {
                 for (const item of order.orderItems) {
-                    await Product.updateOne(
-                        { _id: item.productId },
-                        { $inc: { stock: item.quantity } },
+                    await changeOrderStock(Product, item, session, true);
+                }
+
+                if (order.appliedCoupon?.code) {
+                    await decrementCouponUsage(order.appliedCoupon.code, session);
+                }
+
+                if (
+                    data.orderStatus === ORDER_STATUS.RETURNED &&
+                    ReturnRequest &&
+                    typeof ReturnRequest.updateMany === 'function' &&
+                    (ReturnRequest.updateMany.mock || ReturnRequest.updateMany._isMockFunction || mongoose?.connection?.readyState === 1)
+                ) {
+                    await ReturnRequest.updateMany(
+                        { orderId: order._id, inventoryRestored: false },
+                        { $set: { inventoryRestored: true } },
                         { session }
                     );
                 }
@@ -627,17 +723,121 @@ const updateOrderStatusService = async (id, data) => {
             }
 
             await order.save({ session });
+            trackingChanged = (
+                (order.trackingNumber || null) !== prevTrackingNumber ||
+                (order.trackingUrl || null) !== prevTrackingUrl
+            );
             updatedOrder = order;
         });
 
-        if (statusChanged) {
-            notifyOrderStatusChanged(updatedOrder);
+        if (statusChanged || trackingChanged) {
+            notifyOrderStatusChanged(updatedOrder, {
+                trackingUpdatedOnly: !statusChanged && trackingChanged,
+            });
         }
+
+        await logAdminAction({
+            actor,
+            action: 'UPDATE_ORDER_STATUS',
+            entityType: 'Order',
+            entityId: updatedOrder._id,
+            summary: `Order ${updatedOrder.orderNumber}: ${previousStatus} -> ${updatedOrder.orderStatus}`,
+            metadata: {
+                orderNumber: updatedOrder.orderNumber,
+                previousStatus,
+                orderStatus: updatedOrder.orderStatus,
+                trackingNumber: updatedOrder.trackingNumber || null,
+            },
+        });
 
         return updatedOrder;
     } finally {
         await session.endSession();
     }
+};
+
+const normalizePhoneDigits = (value = '') => String(value || '').replace(/\D/g, '').slice(-10);
+
+const trackOrderService = async ({ orderNumber, contact }) => {
+    const normalizedOrderNumber = String(orderNumber || '').trim().toUpperCase();
+    const order = await Order.findOne({ orderNumber: normalizedOrderNumber }).lean();
+    if (!order) {
+        throw new ApiError(404, 'No matching order found. Please check your order number and email or phone.');
+    }
+
+    const rawContact = String(contact || '').trim().toLowerCase();
+    const shipEmail = String(order.shippingAddress?.email || '').trim().toLowerCase();
+    const billEmail = String(order.billingAddress?.email || '').trim().toLowerCase();
+    const contactDigits = normalizePhoneDigits(rawContact);
+    const shipDigits = normalizePhoneDigits(order.shippingAddress?.phone);
+    const billDigits = normalizePhoneDigits(order.billingAddress?.phone);
+
+    const matchesEmail = rawContact.includes('@') && (rawContact === shipEmail || rawContact === billEmail);
+    const matchesPhone = contactDigits.length >= 8 && (contactDigits === shipDigits || contactDigits === billDigits);
+
+    if (!matchesEmail && !matchesPhone) {
+        throw new ApiError(404, 'No matching order found. Please check your order number and email or phone.');
+    }
+
+    return {
+        orderNumber: order.orderNumber,
+        orderStatus: order.orderStatus,
+        createdAt: order.createdAt,
+        deliveryDate: order.deliveryDate || null,
+        trackingNumber: order.trackingNumber || null,
+        trackingUrl: order.trackingUrl || null,
+        courierName: order.shippingQuote?.courierName || null,
+        estimatedDeliveryDays: order.shippingQuote?.estimatedDeliveryDays || null,
+        itemCount: (order.orderItems || []).reduce((sum, item) => sum + (item.quantity || 0), 0),
+        itemsSummary: (order.orderItems || []).map((item) => ({
+            name: item.name,
+            quantity: item.quantity,
+            selectedSize: item.selectedSize || '',
+            selectedColor: item.selectedColor || '',
+        })),
+        city: order.shippingAddress?.city || '',
+        state: order.shippingAddress?.state || '',
+        grandTotal: order.grandTotal,
+        paymentMethod: order.payment?.method || '',
+        paymentStatus: order.payment?.status || '',
+    };
+};
+
+const updateOrderPaymentStatusService = async (id, data, actor = null) => {
+    const order = await Order.findById(id);
+    if (!order) {
+        throw new ApiError(404, 'Order not found');
+    }
+
+    const previousPaymentStatus = order.payment?.status;
+    order.payment.status = data.paymentStatus;
+    if (data.transactionId !== undefined) {
+        order.payment.transactionId = data.transactionId || null;
+    }
+    if ((data.paymentStatus === PAYMENT_STATUS.PAID || data.paymentStatus === PAYMENT_STATUS.COMPLETED) && !order.payment.paidAt) {
+        order.payment.paidAt = new Date();
+    }
+    if (data.adminNote !== undefined) {
+        order.adminNote = data.adminNote;
+    }
+
+    await order.save();
+
+    await logAdminAction({
+        actor,
+        action: 'UPDATE_ORDER_PAYMENT_STATUS',
+        entityType: 'Order',
+        entityId: order._id,
+        summary: `Order ${order.orderNumber} payment: ${previousPaymentStatus} -> ${order.payment.status}`,
+        metadata: {
+            orderNumber: order.orderNumber,
+            previousPaymentStatus,
+            paymentStatus: order.payment.status,
+            transactionId: order.payment.transactionId || null,
+        },
+    });
+
+    return order;
 };
 
 const cancelMyOrderService = async (userId, id, data) => {
@@ -662,11 +862,11 @@ const cancelMyOrderService = async (userId, id, data) => {
             }
 
             for (const item of order.orderItems) {
-                await Product.updateOne(
-                    { _id: item.productId },
-                    { $inc: { stock: item.quantity } },
-                    { session }
-                );
+                await changeOrderStock(Product, item, session, true);
+            }
+
+            if (order.appliedCoupon?.code) {
+                await decrementCouponUsage(order.appliedCoupon.code, session);
             }
 
             order.orderStatus = ORDER_STATUS.CANCELLED;
@@ -678,7 +878,7 @@ const cancelMyOrderService = async (userId, id, data) => {
             cancelledOrder = order;
         });
 
-        notifyOrderStatusChanged(cancelledOrder);
+        notifyOrderCancelledByCustomer(cancelledOrder);
         return cancelledOrder;
     } finally {
         await session.endSession();
@@ -689,9 +889,12 @@ module.exports = {
     createCodOrderService,
     createRazorpayPaymentOrderService,
     verifyRazorpayPaymentService,
+    cancelPendingRazorpayOrderService,
     getMyOrdersService,
     getOrderByIdService,
     getAllOrdersService,
     updateOrderStatusService,
+    updateOrderPaymentStatusService,
+    trackOrderService,
     cancelMyOrderService
 };

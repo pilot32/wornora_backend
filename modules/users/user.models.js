@@ -19,6 +19,17 @@ const userSchema = new mongoose.Schema(
             type: Boolean,
             default: false,
         },
+        googleSubject: { type: String, unique: true, sparse: true, select: false },
+        phone: {
+            type: String,
+            trim: true,
+            default: '',
+        },
+        isBlocked: {
+            type: Boolean,
+            default: false,
+            index: true,
+        },
         loginOtpHash: {
             type: String,
             select: false,
@@ -54,6 +65,7 @@ userSchema.methods.toJSON = function () {
     delete user.loginOtpExpiresAt;
     delete user.loginOtpAttempts;
     delete user.loginOtpLastSentAt;
+    delete user.googleSubject;
     return user;
 };
 

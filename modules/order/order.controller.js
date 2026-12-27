@@ -6,6 +6,8 @@ const {
     getOrderByIdService,
     getAllOrdersService,
     updateOrderStatusService,
+    updateOrderPaymentStatusService,
+    trackOrderService,
     cancelMyOrderService
 } = require('./order.service');
 
@@ -46,10 +48,26 @@ const getAllOrders = asyncHandler(async (req, res) => {
 });
 
 const updateOrderStatus = asyncHandler(async (req, res) => {
-    const order = await updateOrderStatusService(req.params.id, req.body);
+    const order = await updateOrderStatusService(req.params.id, req.body, req.user);
 
     res.status(200).json(
         new ApiResponse(200, 'Order status updated successfully', { order })
+    );
+});
+
+const updateOrderPaymentStatus = asyncHandler(async (req, res) => {
+    const order = await updateOrderPaymentStatusService(req.params.id, req.body, req.user);
+
+    res.status(200).json(
+        new ApiResponse(200, 'Payment status updated successfully', { order })
+    );
+});
+
+const trackOrder = asyncHandler(async (req, res) => {
+    const tracking = await trackOrderService(req.body);
+
+    res.status(200).json(
+        new ApiResponse(200, 'Order tracking fetched successfully', { tracking })
     );
 });
 
@@ -69,5 +87,7 @@ module.exports = {
     getOrderById,
     getAllOrders,
     updateOrderStatus,
+    updateOrderPaymentStatus,
+    trackOrder,
     cancelMyOrder
 };

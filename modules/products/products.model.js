@@ -93,6 +93,13 @@ const productSchema = new mongoose.Schema(
             default: 0,
             min: 0
         },
+        sizeStock: {
+            type: [new mongoose.Schema({
+                size: { type: String, required: true, trim: true },
+                quantity: { type: Number, required: true, min: 0, validate: Number.isSafeInteger },
+            }, { _id: false })],
+            default: undefined,
+        },
 
         images: [{
             type: String
@@ -142,6 +149,10 @@ const productSchema = new mongoose.Schema(
             default: true
         },
         featured: {
+            type: Boolean,
+            default: false
+        },
+        newArrival: {
             type: Boolean,
             default: false
         },

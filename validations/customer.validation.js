@@ -11,7 +11,21 @@ const getCustomerProductsSchema = Joi.object({
         .optional(),
     subcategoryId: objectId
         .optional(),
+    category: Joi.string()
+        .trim()
+        .lowercase()
+        .allow('')
+        .optional(),
+    subcategory: Joi.string()
+        .trim()
+        .lowercase()
+        .allow('')
+        .optional(),
     featured: Joi.boolean()
+        .optional(),
+    newArrival: Joi.boolean()
+        .optional(),
+    onSale: Joi.boolean()
         .optional(),
     inStock: Joi.boolean()
         .optional(),
@@ -30,6 +44,7 @@ const getCustomerProductsSchema = Joi.object({
         .trim()
         .allow('')
         .optional(),
+    material: Joi.string().trim().max(120).optional(),
     style: Joi.string()
         .trim()
         .allow('')
@@ -57,7 +72,7 @@ const getCustomerProductsSchema = Joi.object({
         .max(5)
         .optional(),
     sortBy: Joi.string()
-        .valid('price', 'name', 'createdAt', 'averageRating', 'reviewCount')
+        .valid('price', 'name', 'createdAt', 'averageRating', 'reviewCount', 'discount', 'featured', 'newest')
         .default('createdAt')
         .optional(),
     sortOrder: Joi.string()
@@ -83,14 +98,37 @@ const getCustomerProductsSchema = Joi.object({
 });
 
 const customerProductIdSchema = Joi.object({
-    id: objectId
+    id: Joi.string()
+        .trim()
+        .min(1)
+        .max(150)
         .required()
         .messages({
-            'any.required': 'Product ID is required'
+            'any.required': 'Product ID or slug is required'
+        })
+});
+
+const validateCustomerCouponSchema = Joi.object({
+    code: Joi.string()
+        .trim()
+        .uppercase()
+        .required()
+        .messages({
+            'string.empty': 'Coupon code is required',
+            'any.required': 'Coupon code is required'
+        }),
+    subtotal: Joi.number()
+        .min(0)
+        .required()
+        .messages({
+            'number.base': 'Subtotal must be a valid amount',
+            'number.min': 'Subtotal cannot be negative',
+            'any.required': 'Subtotal is required'
         })
 });
 
 module.exports = {
     getCustomerProductsSchema,
-    customerProductIdSchema
+    customerProductIdSchema,
+    validateCustomerCouponSchema
 };

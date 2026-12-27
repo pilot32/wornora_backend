@@ -33,7 +33,7 @@ const createCouponSchema = Joi.object({
     startDate: Joi.date().allow(null).optional(),
     expiryDate: Joi.date().allow(null).optional(),
     usageLimit: Joi.number().integer().min(1).allow(null).optional(),
-    perUserLimit: Joi.number().min(1).optional(),
+    perUserLimit: Joi.number().integer().min(1).optional(),
     isActive: Joi.boolean().default(true),
 })
 .custom(validateCouponRules)
@@ -51,7 +51,7 @@ const updateCouponSchema = Joi.object({
     startDate: Joi.date().allow(null).optional(),
     expiryDate: Joi.date().allow(null).optional(),
     usageLimit: Joi.number().integer().min(1).allow(null).optional(),
-    perUserLimit: Joi.number().min(1).optional(),
+    perUserLimit: Joi.number().integer().min(1).optional(),
     isActive: Joi.boolean().optional(),
 })
 .min(1)
@@ -80,9 +80,17 @@ const idParamSchema = Joi.object({
         })
 });
 
+const getAllCouponsSchema = Joi.object({
+    status: Joi.string().valid('all', 'active', 'inactive', 'expired', 'upcoming', 'scheduled').default('all').optional(),
+    search: Joi.string().trim().allow('').optional(),
+    page: Joi.number().integer().min(1).optional(),
+    limit: Joi.number().integer().min(1).max(100).optional(),
+});
+
 module.exports = {
     createCouponSchema,
     updateCouponSchema,
     updateCouponStatusSchema,
-    idParamSchema
+    idParamSchema,
+    getAllCouponsSchema
 };

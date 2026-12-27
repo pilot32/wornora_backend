@@ -50,18 +50,23 @@ const getProductReviewsService = async (productId, query) => {
         isActive: true
     };
 
-    const [reviews, total] = await Promise.all([
+    const [reviews, total, distribution] = await Promise.all([
         Review.find(filter)
             .populate('userId', 'name')
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(limitNum)
             .lean(),
-        Review.countDocuments(filter)
+        Review.countDocuments(filter),
+        Review.aggregate([
+            { $match: { ...filter, productId: new mongoose.Types.ObjectId(productId) } },
+            { $group: { _id: '$rating', count: { $sum: 1 } } }
+        ])
     ]);
 
     return {
         reviews,
+        distribution: Object.fromEntries((distribution || []).map(({ _id, count }) => [_id, count])),
         pagination: {
             currentPage: pageNum,
             limit: limitNum,
@@ -172,9 +177,24 @@ const deleteReviewService = async (userId, role, id) => {
     };
 };
 
+const getReviewEligibilityService = async (userId, productId) => {
+    const [verifiedPurchase, existingReview] = await Promise.all([
+        hasDeliveredPurchase(userId, productId),
+        Review.findOne({ userId, productId, isActive: true }).populate('userId', 'name').lean()
+    ]);
+
+    return {
+        hasDeliveredPurchase: verifiedPurchase,
+        eligible: verifiedPurchase && !existingReview,
+        existingReview: existingReview || null
+    };
+};
+
 module.exports = {
+    refreshProductRating,
     getProductReviewsService,
     getMyReviewsService,
+    getReviewEligibilityService,
     createReviewService,
     updateReviewService,
     deleteReviewService

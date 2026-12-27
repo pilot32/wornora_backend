@@ -23,6 +23,10 @@ const colorSchema = Joi.object({
 });
 
 const productAttributeFields = {
+    sizeStock: Joi.array().min(1).max(30).items(Joi.object({
+        size: Joi.string().trim().max(50).required(),
+        quantity: Joi.number().integer().min(0).max(1000000).required(),
+    })).optional(),
     style: Joi.string()
     .trim()
     .max(80)
@@ -144,7 +148,7 @@ const createProductSchema = Joi.object({
     .required()
     .messages({
         'string.empty': 'Product name is required',
-        'string.min': 'Product name must be at least 3 characters',
+        'string.min': 'Product name must be at least 2 characters',
         'string.max': 'Product name cannot exceed 100 characters',
         'any.required': 'Product name is required'
     }),
@@ -226,6 +230,10 @@ const createProductSchema = Joi.object({
     .optional(),
 
     featured: Joi.boolean()
+    .default(false)
+    .optional(),
+
+    newArrival: Joi.boolean()
     .default(false)
     .optional(),
 
@@ -333,6 +341,9 @@ const updateProductSchema = Joi.object({
     featured: Joi.boolean()
     .optional(),
 
+    newArrival: Joi.boolean()
+    .optional(),
+
     ...productAttributeFields
 })
 .min(1)
@@ -410,6 +421,12 @@ const getAllProductsSchema = Joi.object({
     .optional()
     .messages({
         'boolean.base': 'featured must be a boolean value'
+    }),
+
+    newArrival: Joi.boolean()
+    .optional()
+    .messages({
+        'boolean.base': 'newArrival must be a boolean value'
     }),
 
     isActive: Joi.boolean()

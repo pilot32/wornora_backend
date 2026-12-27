@@ -89,18 +89,24 @@ const quoteCartShipment = async ({ cart, shippingAddress, paymentMethod, declare
 
 const getShippingQuoteForCartService = async (userId, data) => {
     const [cart, shippingAddress] = await Promise.all([
-        Cart.findOne({ userId }).populate('items.productId', 'name isActive shippingDimensions'),
+        Cart.findOne({ userId }).populate('items.productId', 'name isActive price discountedPrice shippingDimensions'),
         getAddressByIdService(userId, data.shippingAddressId)
     ]);
 
-    const subTotal = cart?.items.reduce(
-        (sum, item) => sum + ((item.priceAddition || 0) * item.quantity),
-        0
-    ) || 0;
+    const subTotal = cart?.items.reduce((sum, item) => {
+        const product = item.productId;
+        const productPrice = product && typeof product === 'object'
+            ? (product.discountedPrice != null && product.discountedPrice > 0
+                ? product.discountedPrice
+                : product.price)
+            : undefined;
+        const unitPrice = productPrice ?? item.priceAddition ?? 0;
+        return sum + (unitPrice * item.quantity);
+    }, 0) || 0;
     let discountAmount = 0;
 
     if (cart?.appliedCoupon) {
-        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal);
+        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal, new Date(), userId);
         discountAmount = couponResult.discount;
     }
 

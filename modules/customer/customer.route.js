@@ -1,17 +1,33 @@
 const express = require('express');
 const router = express.Router();
 const validationMiddleware = require('../../middlewares/validation.middleware');
+const optionalAuthMiddleware = require('../../middlewares/optionalAuth.middleware');
 
 
 const
 {   getAllProducts,
     getFeaturedProducts,
     getNewArrivals,
-    getProductById} = require('./customer.controller');
+    getProductById,
+    getCustomerCategories,
+    getCustomerSubcategories,
+    getAvailableCoupons,
+    validateCustomerCoupon} = require('./customer.controller');
 const {
     getCustomerProductsSchema,
-    customerProductIdSchema
+    customerProductIdSchema,
+    validateCustomerCouponSchema
 } = require('../../validations/customer.validation');
+
+router.get('/categories', getCustomerCategories);
+router.get('/subcategories', getCustomerSubcategories);
+router.get('/coupons', optionalAuthMiddleware, getAvailableCoupons);
+router.post(
+    '/coupons/validate',
+    optionalAuthMiddleware,
+    validationMiddleware(validateCustomerCouponSchema),
+    validateCustomerCoupon
+);
 
 router.get(
     '/products',

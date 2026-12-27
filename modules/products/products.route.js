@@ -36,16 +36,20 @@ router.post(
     createProduct
 );
 
-//route to get all products
+//route to get all products (Admin only; storefront uses /api/customer/products)
 router.get(
     '/',
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
     validationMiddleware(getAllProductsSchema, 'query'),
     getAllProducts
 );
 
-// get by id
+// get by id (Admin only; storefront uses /api/customer/products/:id)
 router.get(
     "/:id",
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
     validationMiddleware(idParamSchema, 'params'),
     getProductById
 );

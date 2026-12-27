@@ -23,7 +23,15 @@ const verifyRazorpayPaymentSchema = Joi.object({
     razorpaySignature: Joi.string().trim().required()
 });
 
+const cancelRazorpayOrderSchema = Joi.object({
+    orderId: objectId.required().messages({
+        'any.required': 'Order ID is required'
+    }),
+    reason: Joi.string().trim().max(300).allow('').optional()
+});
+
 module.exports = {
     createRazorpayPaymentOrderSchema,
-    verifyRazorpayPaymentSchema
+    verifyRazorpayPaymentSchema,
+    cancelRazorpayOrderSchema
 };

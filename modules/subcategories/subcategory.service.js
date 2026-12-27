@@ -3,6 +3,8 @@ const slugify = require('slugify');
 const ApiError = require('../../utils/apiError');
 const Category = require('../categories/category.model');
 
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const createSubCategoryService = async (data) => {
     const category = await Category.findById(data.categoryId);
     if (!category) {
@@ -57,9 +59,10 @@ const getAllSubCategoriesService = async (query) => {
         filter.isActive = (isActive === 'true' || isActive === true);
     }
     if (search) {
+        const escapedSearch = escapeRegex(search.trim());
         filter.$or = [
-            { name: { $regex: search, $options: 'i' } },
-            { slug: { $regex: search, $options: 'i' } }
+            { name: { $regex: escapedSearch, $options: 'i' } },
+            { slug: { $regex: escapedSearch, $options: 'i' } }
         ];
     }
 

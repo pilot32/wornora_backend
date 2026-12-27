@@ -8,6 +8,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
+const catalogContent = require('./catalog-content');
 const cloudinary = require('../config/cloudinary.config');
 const Category = require('../modules/categories/category.model');
 const Subcategory = require('../modules/subcategories/subcategory.model');
@@ -15,6 +16,7 @@ const Product = require('../modules/products/products.model');
 const HeroSlide = require('../modules/home/heroSlide.model');
 const PromoBanner = require('../modules/home/promoBanner.model');
 const CategoryTile = require('../modules/home/categoryTile.model');
+const Coupon = require('../modules/coupons/coupon.model');
 
 const photos = path.resolve(__dirname, '../../photo');
 const photo = (name) => path.join(photos, name);
@@ -52,7 +54,7 @@ const upsertProduct = ({ name, categoryId, subcategoryId, images, price, discoun
             $set: {
                 name,
                 slug,
-                description: `A handcrafted ${name.toLowerCase()} selected for the Wornora client showcase.`,
+                ...catalogContent[slug],
                 categoryId,
                 subcategoryId,
                 price,
@@ -63,7 +65,7 @@ const upsertProduct = ({ name, categoryId, subcategoryId, images, price, discoun
                 sizes,
                 tags,
                 style: 'Festive handcrafted',
-                careInstructions: 'Store in a dry place and handle with care.',
+                ...(slug === 'ruby-drop-earrings' ? { newArrival: true } : {}),
                 isActive: true,
                 featured,
             },
@@ -110,16 +112,17 @@ async function main() {
     await Promise.all(products.map(upsertProduct));
 
     const heroSlides = [
-        { title: 'Handcrafted\nGold Stories', eyebrow: 'New jewellery edit', subtitle: 'Statement pieces made for every celebration.', cta: { label: 'Explore Jewellery', to: '/shop?category=jewellery' }, image: imageUrls['113403.jpg'], align: 'right', order: 10 },
-        { title: 'Modern Indian\nSilhouettes', eyebrow: 'Fresh arrival', subtitle: 'Easy pieces with a handcrafted finish.', cta: { label: 'Shop Clothing', to: '/shop?category=clothing' }, image: imageUrls['4e3b4b10-503f-4798-ad65-15f4e846386e.JPG'], align: 'left', order: 11 },
+        { title: 'Festive\nJewellery Edit', eyebrow: 'New jewellery edit', subtitle: 'Gold-tone statement jewellery for every celebration.', cta: { label: 'Explore Jewellery', to: '/shop?category=jewellery' }, image: imageUrls['113403.jpg'], align: 'right', order: 10 },
+        { title: 'Modern Indian\nSilhouettes', eyebrow: 'Fresh arrival', subtitle: 'Easy silhouettes with prints and details that stand out.', cta: { label: 'Shop Clothing', to: '/shop?category=clothing' }, image: imageUrls['4e3b4b10-503f-4798-ad65-15f4e846386e.JPG'], align: 'left', order: 11 },
         { title: 'Festive Details,\nEveryday Ease', eyebrow: 'Wornora edit', subtitle: 'Made to be noticed, designed to be worn.', cta: { label: 'Shop the Edit', to: '/shop' }, image: imageUrls['113405.jpg'], align: 'right', order: 12 },
     ];
     await Promise.all(heroSlides.map(slide => HeroSlide.findOneAndUpdate(
-        { title: slide.title }, { $set: { ...slide, isActive: true } }, { new: true, upsert: true, setDefaultsOnInsert: true }
+        slide.order === 10 ? { title: { $in: [slide.title, 'Handcrafted\nGold Stories'] } } : { title: slide.title },
+        { $set: { ...slide, isActive: true } }, { new: true, upsert: true, setDefaultsOnInsert: true }
     )));
 
     const promoBanners = [
-        { title: 'Jewellery That Tells a Story', eyebrow: 'Handcrafted details', subtitle: 'Gold-tone pieces for your next celebration.', cta: { label: 'Shop Jewellery', to: '/shop?category=jewellery' }, image: imageUrls['113404.jpg'], accent: 'gold', order: 10 },
+        { title: 'Jewellery That Tells a Story', eyebrow: 'Festive accessories', subtitle: 'Gold-tone pieces for your next celebration.', cta: { label: 'Shop Jewellery', to: '/shop?category=jewellery' }, image: imageUrls['113404.jpg'], accent: 'gold', order: 10 },
         { title: 'New Season, New Silhouettes', eyebrow: 'Just in', subtitle: 'Statement tops made for easy dressing.', cta: { label: 'Shop Clothing', to: '/shop?category=clothing' }, image: imageUrls['84861e63-176e-4a52-9f21-a46b037ffc8b.JPG'], accent: 'terracotta', order: 11 },
         { title: 'The Festive Ring Edit', eyebrow: 'Made to gift', subtitle: 'A little sparkle for every occasion.', cta: { label: 'View Rings', to: '/shop?category=jewellery&subcategory=rings' }, image: imageUrls['113410.jpg'], accent: 'maroon', order: 12 },
     ];
@@ -137,7 +140,45 @@ async function main() {
         { slug: tile.slug }, { $set: { ...tile, isActive: true } }, { new: true, upsert: true, setDefaultsOnInsert: true }
     )));
 
-    console.log(`Seed complete: 2 categories, 4 subcategories, ${products.length} products, 3 hero slides, 3 promo banners and 4 category banners.`);
+    const coupons = [
+        {
+            code: 'FESTIVE20',
+            description: '20% off on orders above Rs. 1,999 (max Rs. 1,500)',
+            discountType: 'percentage',
+            discountValue: 20,
+            minimumCartValue: 1999,
+            maximumDiscountAmount: 1500,
+            perUserLimit: 3,
+            isActive: true,
+        },
+        {
+            code: 'WELCOME10',
+            description: '10% off on your first order (max Rs. 800)',
+            discountType: 'percentage',
+            discountValue: 10,
+            minimumCartValue: 0,
+            maximumDiscountAmount: 800,
+            perUserLimit: 1,
+            isActive: true,
+        },
+        {
+            code: 'FLAT200',
+            description: 'Flat Rs. 200 off above Rs. 1,499',
+            discountType: 'fixed',
+            discountValue: 200,
+            minimumCartValue: 1499,
+            maximumDiscountAmount: null,
+            perUserLimit: 2,
+            isActive: true,
+        },
+    ];
+    await Promise.all(coupons.map(coupon => Coupon.findOneAndUpdate(
+        { code: coupon.code },
+        { $set: coupon },
+        { new: true, upsert: true, setDefaultsOnInsert: true }
+    )));
+
+    console.log(`Seed complete: 2 categories, 4 subcategories, ${products.length} products, 3 hero slides, 3 promo banners, 4 category banners and ${coupons.length} coupons.`);
 }
 
 main()

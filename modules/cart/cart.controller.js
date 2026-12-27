@@ -1,3 +1,4 @@
+const { availableStock } = require('../products/size-stock');
 const Cart = require('./cart.model');
 const Product = require('../products/products.model');
 const { sameSelection, selectCartItem } = require('./cart-selection');
@@ -6,11 +7,13 @@ const {
     calculateCouponDiscount
 } = require('../coupons/coupon.service');
 
-const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock isActive sizes colors';
+const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock isActive sizes colors sizeStock';
 
 const getEffectivePrice = (product) => {
     if (!product) return 0;
-    return product.discountedPrice ?? product.price;
+    return product.discountedPrice != null && product.discountedPrice > 0
+        ? product.discountedPrice
+        : product.price;
 };
 
 const populateCart = (cart) => cart.populate('items.productId', PRODUCT_POPULATE_FIELDS);
@@ -75,7 +78,7 @@ const buildCartResponse = async (cart, userId) => {
         const subtotal = calculateCartSummary(cart).subtotal;
 
         try {
-            const couponResult = await validateCouponForCartService(cart.appliedCoupon, subtotal);
+            const couponResult = await validateCouponForCartService(cart.appliedCoupon, subtotal, new Date(), userId);
             coupon = couponResult.coupon;
         } catch (err) {
             cart.appliedCoupon = null;
@@ -140,6 +143,13 @@ const addToCart = async (req,res) => {
             total + (item.productId.toString() === productId ? item.quantity : 0), 0);
         if (productQuantity + quantity > product.stock) {
             return res.status(400).json({ message: `Cannot add to cart. Only ${product.stock} items in stock.` });
+        }
+        if (Array.isArray(product.sizeStock)) {
+            const sizeQuantity = cart.items.reduce((total, item) =>
+                total + (item.productId.toString() === productId && item.selectedSize === selectedSize ? item.quantity : 0), 0);
+            if (sizeQuantity + quantity > availableStock(product, selectedSize)) {
+                return res.status(400).json({ message: 'Insufficient stock for the selected size.' });
+            }
         }
         const existingItemIndex = cart.items.findIndex((item)=> item.productId.toString() === productId && sameSelection(item, selection));
         const productPrice = getEffectivePrice(product);
@@ -222,6 +232,14 @@ const updateQuantity = async (req,res) => {
             return res.status(400).json({message: `Cannot update quantity. Only ${product.stock} items in stock.`});
         }
 
+        if (Array.isArray(product.sizeStock)) {
+            const otherSizeQuantity = cart.items.reduce((total, line) =>
+                total + (line !== item && line.productId.toString() === productId && line.selectedSize === item.selectedSize ? line.quantity : 0), 0);
+            if (quantity + otherSizeQuantity > availableStock(product, item.selectedSize)) {
+                return res.status(400).json({ message: 'Insufficient stock for the selected size.' });
+            }
+        }
+
         item.quantity = quantity;
         item.priceAddition = getEffectivePrice(product);
         await cart.save();
@@ -301,7 +319,7 @@ const applyCouponToCart = async (req, res) => {
         await syncCartPrices(cart);
 
         const subtotal = calculateCartSummary(cart).subtotal;
-        const couponResult = await validateCouponForCartService(code, subtotal);
+        const couponResult = await validateCouponForCartService(code, subtotal, new Date(), userId);
 
         cart.appliedCoupon = couponResult.code;
         await cart.save();

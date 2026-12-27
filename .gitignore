@@ -38,6 +38,7 @@ out/
 .next/
 .nuxt/
 .cache/
+.local-data/
 .parcel-cache/
 
 # Testing and Coverage

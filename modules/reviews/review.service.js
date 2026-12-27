@@ -50,18 +50,23 @@ const getProductReviewsService = async (productId, query) => {
         isActive: true
     };
 
-    const [reviews, total] = await Promise.all([
+    const [reviews, total, distribution] = await Promise.all([
         Review.find(filter)
             .populate('userId', 'name')
             .sort({ createdAt: -1 })
             .skip(skip)
             .limit(limitNum)
             .lean(),
-        Review.countDocuments(filter)
+        Review.countDocuments(filter),
+        Review.aggregate([
+            { $match: { ...filter, productId: new mongoose.Types.ObjectId(productId) } },
+            { $group: { _id: '$rating', count: { $sum: 1 } } }
+        ])
     ]);
 
     return {
         reviews,
+        distribution: Object.fromEntries((distribution || []).map(({ _id, count }) => [_id, count])),
         pagination: {
             currentPage: pageNum,
             limit: limitNum,

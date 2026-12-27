@@ -22,20 +22,26 @@ const getZone = (pickupPostalCode, deliveryPostalCode) => {
     return 'NATIONAL';
 };
 
-const getBaseCharge = (zone) => ({
+const STANDARD_BASE_FEES = {
     LOCAL: 45,
     REGIONAL: 65,
     NATIONAL: 85,
     REMOTE: 115
-}[zone]);
+};
+const EXTRA_HALF_KG_FEE = 20;
 
 const getWeightSurcharge = (chargeableWeightKg) => {
     const additionalHalfKgSlabs = Math.max(0, Math.ceil((chargeableWeightKg - 0.5) / 0.5));
-    return additionalHalfKgSlabs * 20;
+    return additionalHalfKgSlabs * EXTRA_HALF_KG_FEE;
 };
 
 const createMockShippingProvider = () => ({
     name: 'mock',
+    policy: {
+        freeShippingThreshold: FREE_SHIPPING_THRESHOLD,
+        standardBaseFees: STANDARD_BASE_FEES,
+        extraHalfKgFee: EXTRA_HALF_KG_FEE,
+    },
 
     async getQuote({ pickupPostalCode, deliveryPostalCode, paymentMethod, declaredValue, shipment }) {
         if (!/^\d{6}$/.test(deliveryPostalCode)) {
@@ -43,7 +49,7 @@ const createMockShippingProvider = () => ({
         }
 
         const zone = getZone(pickupPostalCode, deliveryPostalCode);
-        const baseCharge = getBaseCharge(zone);
+        const baseCharge = STANDARD_BASE_FEES[zone];
         const weightSurcharge = getWeightSurcharge(shipment.chargeableWeightKg);
         const freeShippingApplied = declaredValue >= FREE_SHIPPING_THRESHOLD;
         const standardShippingFee = freeShippingApplied ? 0 : roundCurrency(baseCharge + weightSurcharge);

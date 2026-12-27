@@ -313,7 +313,7 @@ describe('Storefront & Admin completeness features', () => {
         expect(orderDoc.orderStatus).toBe('RETURNED');
         expect(orderDoc.payment.status).toBe('REFUNDED');
         expect(Product.updateOne).toHaveBeenCalledWith(
-            { _id: 'prod-1' },
+            { _id: 'prod-1', sizeStock: { $exists: false } },
             { $inc: { stock: 2 } },
             { session: mockSession }
         );

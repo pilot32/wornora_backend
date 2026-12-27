@@ -44,6 +44,7 @@ const getCustomerProductsSchema = Joi.object({
         .trim()
         .allow('')
         .optional(),
+    material: Joi.string().trim().max(120).optional(),
     style: Joi.string()
         .trim()
         .allow('')

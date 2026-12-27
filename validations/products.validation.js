@@ -23,6 +23,10 @@ const colorSchema = Joi.object({
 });
 
 const productAttributeFields = {
+    sizeStock: Joi.array().min(1).max(30).items(Joi.object({
+        size: Joi.string().trim().max(50).required(),
+        quantity: Joi.number().integer().min(0).max(1000000).required(),
+    })).optional(),
     style: Joi.string()
     .trim()
     .max(80)

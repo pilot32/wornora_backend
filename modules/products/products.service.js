@@ -3,11 +3,21 @@ const Category = require('../categories/category.model');
 const Subcategory = require('../subcategories/subcategory.model');
 const slugify = require('slugify');
 const ApiError = require('../../utils/apiError');
+const { prepareSizeStock } = require('./size-stock');
+
+const requirePublishableProduct = ({ isActive, images, colors }) => {
+    if (isActive === false) return;
+    if (!images?.[0]?.trim()) throw new ApiError(400, 'Add a primary image before publishing this product');
+    if (!colors?.length || colors.some((color) => !color?.name?.trim())) {
+        throw new ApiError(400, 'Add at least one named color before publishing this product');
+    }
+};
 
 const parseBooleanFilter = (value) => value === true || value === 'true';
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const createProductService = async (data) => {
+    prepareSizeStock(data);
     const {
         name,
         categoryId,
@@ -61,6 +71,8 @@ const createProductService = async (data) => {
         throw new ApiError(400, 'Discounted price cannot exceed actual price');
     }
 
+    requirePublishableProduct(data);
+
     // Create product
     const product = await Product.create({
         name,
@@ -71,6 +83,7 @@ const createProductService = async (data) => {
         price,
         discountedPrice: discountedPrice ?? null,
         stock: stock ?? 0,
+        sizeStock: data.sizeStock,
         images: images || [],
         style: style || '',
         material: material || '',
@@ -206,6 +219,7 @@ const updateProductByIdService = async (id, data) => {
     if (!currentProduct) {
         throw new ApiError(404, 'Product not found');
     }
+    prepareSizeStock(updateData, currentProduct);
 
     // Check if duplicate slug exists
     if (updateData.slug) {
@@ -250,6 +264,12 @@ const updateProductByIdService = async (id, data) => {
         throw new ApiError(400, 'Discounted price cannot exceed actual price');
     }
 
+    requirePublishableProduct({
+        isActive: updateData.isActive ?? currentProduct.isActive,
+        images: updateData.images ?? currentProduct.images,
+        colors: updateData.colors ?? currentProduct.colors,
+    });
+
     // Update product
     const product = await Product.findByIdAndUpdate(
         id,
@@ -263,6 +283,11 @@ const updateProductByIdService = async (id, data) => {
 };
 
 const updateProductStatusByIdService = async (id, isActive) => {
+    if (isActive) {
+        const currentProduct = await Product.findById(id);
+        if (!currentProduct) throw new ApiError(404, 'Product not found');
+        requirePublishableProduct({ isActive, images: currentProduct.images, colors: currentProduct.colors });
+    }
     const product = await Product.findByIdAndUpdate(
         id,
         { isActive },

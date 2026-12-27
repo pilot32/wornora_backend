@@ -1,3 +1,4 @@
+const { changeOrderStock } = require('../products/size-stock');
 const mongoose = require('mongoose');
 const ReturnRequest = require('./return.model');
 const Order = require('../order/order.model');
@@ -158,11 +159,7 @@ const updateReturnStatusService = async (returnId, data, actor = null) => {
             if (shouldRestoreInventory) {
                 const itemsToRestore = returnRequest.items?.length ? returnRequest.items : order.orderItems;
                 for (const item of itemsToRestore) {
-                    await Product.updateOne(
-                        { _id: item.productId },
-                        { $inc: { stock: item.quantity } },
-                        { session }
-                    );
+                    await changeOrderStock(Product, item, session, true);
                 }
 
                 if (order.orderStatus === ORDER_STATUS.DELIVERED) {

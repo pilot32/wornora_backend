@@ -469,8 +469,11 @@ const getAdminLowStockInventoryService = async (query = {}) => {
 
 const updateAdminInventoryStockService = async (productId, stock, reason = 'Manual adjustment', actor = null) => {
     const existing = typeof Product.findById === 'function'
-        ? await Product.findById(productId).select('stock name')
+        ? await Product.findById(productId).select('stock name sizeStock')
         : null;
+    if (Array.isArray(existing?.sizeStock)) {
+        throw new ApiError(400, 'Edit this product’s size quantities in Products');
+    }
     const previousStock = existing?.stock ?? null;
 
     const product = await Product.findByIdAndUpdate(

@@ -1,3 +1,4 @@
+const { availableStock } = require('../products/size-stock');
 const Cart = require('./cart.model');
 const Product = require('../products/products.model');
 const { sameSelection, selectCartItem } = require('./cart-selection');
@@ -6,7 +7,7 @@ const {
     calculateCouponDiscount
 } = require('../coupons/coupon.service');
 
-const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock isActive sizes colors';
+const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock isActive sizes colors sizeStock';
 
 const getEffectivePrice = (product) => {
     if (!product) return 0;
@@ -143,6 +144,13 @@ const addToCart = async (req,res) => {
         if (productQuantity + quantity > product.stock) {
             return res.status(400).json({ message: `Cannot add to cart. Only ${product.stock} items in stock.` });
         }
+        if (Array.isArray(product.sizeStock)) {
+            const sizeQuantity = cart.items.reduce((total, item) =>
+                total + (item.productId.toString() === productId && item.selectedSize === selectedSize ? item.quantity : 0), 0);
+            if (sizeQuantity + quantity > availableStock(product, selectedSize)) {
+                return res.status(400).json({ message: 'Insufficient stock for the selected size.' });
+            }
+        }
         const existingItemIndex = cart.items.findIndex((item)=> item.productId.toString() === productId && sameSelection(item, selection));
         const productPrice = getEffectivePrice(product);
         
@@ -222,6 +230,14 @@ const updateQuantity = async (req,res) => {
             total + (line !== item && line.productId.toString() === productId ? line.quantity : 0), 0);
         if(product.stock < quantity + otherQuantity){
             return res.status(400).json({message: `Cannot update quantity. Only ${product.stock} items in stock.`});
+        }
+
+        if (Array.isArray(product.sizeStock)) {
+            const otherSizeQuantity = cart.items.reduce((total, line) =>
+                total + (line !== item && line.productId.toString() === productId && line.selectedSize === item.selectedSize ? line.quantity : 0), 0);
+            if (quantity + otherSizeQuantity > availableStock(product, item.selectedSize)) {
+                return res.status(400).json({ message: 'Insufficient stock for the selected size.' });
+            }
         }
 
         item.quantity = quantity;

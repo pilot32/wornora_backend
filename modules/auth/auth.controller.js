@@ -1,4 +1,5 @@
 const bcrypt = require('bcrypt');
+const { OAuth2Client } = require('google-auth-library');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const User = require('../users/user.models');
@@ -24,6 +25,60 @@ const createToken = (user) => jwt.sign(
     process.env.JWT_SECRET,
     { expiresIn: '7d' }
 );
+
+const googleClient = new OAuth2Client();
+
+const signInWithGoogle = async (req, res, next) => {
+    const audience = process.env.GOOGLE_CLIENT_ID;
+    if (!audience) return res.status(503).json({ message: 'Google sign-in is not configured' });
+
+    let claims;
+    try {
+        const ticket = await googleClient.verifyIdToken({ idToken: req.body.credential, audience });
+        claims = ticket.getPayload();
+    } catch {
+        return res.status(401).json({ message: 'Google could not verify this sign-in. Please try again.' });
+    }
+
+    const email = claims?.email?.trim().toLowerCase();
+    if (!claims?.sub || !email || claims.email_verified !== true
+        || (!email.endsWith('@gmail.com') && !claims.hd)) {
+        return res.status(403).json({ message: 'Use email OTP for this email address.' });
+    }
+
+    try {
+        let user = await User.findOne({ googleSubject: claims.sub });
+        if (!user) {
+            const existing = await User.findOne({ email }).select('+googleSubject');
+            if (existing?.isBlocked || existing?.role === USER_ROLES.ADMIN || isWhitelistedAdminEmail(email)) {
+                return res.status(403).json({ message: 'Google sign-in is unavailable for this account.' });
+            }
+            if (existing) {
+                if (existing.googleSubject || !existing.emailVerified) {
+                    return res.status(409).json({ message: 'Use email OTP to sign in to this account.' });
+                }
+                user = await User.findOneAndUpdate(
+                    { _id: existing._id, googleSubject: { $exists: false }, isBlocked: false, role: USER_ROLES.USER },
+                    { $set: { googleSubject: claims.sub } },
+                    { returnDocument: 'after' }
+                );
+                if (!user) return res.status(409).json({ message: 'Please retry sign-in or use email OTP.' });
+            } else {
+                user = await User.create({
+                    name: claims.name?.trim().slice(0, 100) || email.split('@')[0],
+                    email, emailVerified: true, googleSubject: claims.sub,
+                });
+            }
+        }
+        if (user.isBlocked || user.role === USER_ROLES.ADMIN || isWhitelistedAdminEmail(user.email)) {
+            return res.status(403).json({ message: 'Google sign-in is unavailable for this account.' });
+        }
+        return res.json({ user: user.toJSON(), token: createToken(user) });
+    } catch (error) {
+        if (error.code === 11000) return res.status(409).json({ message: 'Please retry sign-in or use email OTP.' });
+        return next(error);
+    }
+};
 
 const clearOtp = (user) => {
     user.loginOtpHash = undefined;
@@ -206,6 +261,7 @@ module.exports = {
     isWhitelistedAdminEmail,
     requestOtp,
     verifyOtp,
+    signInWithGoogle,
     getProfile,
     updateProfile,
 };

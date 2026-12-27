@@ -82,6 +82,14 @@ app.get('/api/health', (req, res) => {
         database: dbConnected ? 'connected' : 'disconnected',
     });
 });
+app.get('/api/ready', (req, res) => {
+    const connected = mongoose.connection.readyState === 1;
+    res.status(connected ? 200 : 503).json({
+        success: connected,
+        status: connected ? 'ready' : 'not_ready',
+        database: connected ? 'connected' : 'disconnected',
+    });
+});
 app.get('/api-docs.json', (req, res) => res.json(swaggerSpec));
 app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 app.use('/api/auth', authRoutes);

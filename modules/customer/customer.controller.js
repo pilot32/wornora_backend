@@ -29,6 +29,7 @@ const getAllProducts = async (req,res)=>{
             onSale,
             inStock,
             style,
+            material,
             color,
             size,
             tag,
@@ -70,6 +71,9 @@ const getAllProducts = async (req,res)=>{
         if(style){
             filter.style = { $regex: `^${escapeRegex(style)}$`, $options: 'i' };
         }
+        if (material) {
+            filter.material = { $regex: `^${escapeRegex(material)}$`, $options: 'i' };
+        }
         if(color){
             filter['colors.name'] = { $regex: `^${escapeRegex(color)}$`, $options: 'i' };
         }
@@ -81,6 +85,15 @@ const getAllProducts = async (req,res)=>{
         }
         if(inStock === true){
             filter.stock = { $gt: 0 };
+            if (size) {
+                filter.$and = [
+                    ...(filter.$and || []),
+                    { $or: [
+                        { sizeStock: { $exists: false } },
+                        { sizeStock: { $elemMatch: { size: filter.sizes, quantity: { $gt: 0 } } } },
+                    ] },
+                ];
+            }
         }
         if(minRating !== undefined){
             filter.averageRating = { $gte: Number(minRating) };

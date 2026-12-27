@@ -331,6 +331,8 @@ describe('Backend audit bug fixes', () => {
             subcategoryId: 'sub-1',
             price: 2000,
             discountedPrice: 1800,
+            images: ['https://example.com/product.jpg'],
+            colors: [{ name: 'Red' }],
         });
         Category.findById.mockResolvedValue({ _id: 'cat-1' });
         Subcategory.findById.mockResolvedValue({ _id: 'sub-1', categoryId: 'cat-1' });

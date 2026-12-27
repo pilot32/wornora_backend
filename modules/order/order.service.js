@@ -1,3 +1,4 @@
+const { availableStock, changeOrderStock } = require('../products/size-stock');
 const mongoose = require('mongoose');
 const Order = require('./order.model');
 const Cart = require('../cart/cart.model');
@@ -105,6 +106,7 @@ const validateCartItems = (cart) => {
     }
 
     const productQuantities = new Map();
+    const sizeQuantities = new Map();
     cart.items.forEach((item) => {
         const product = item.productId;
 
@@ -123,6 +125,12 @@ const validateCartItems = (cart) => {
             throw new ApiError(400, `Selected colour for ${product.name} is no longer available`);
         }
         const productKey = product._id.toString();
+        const sizeKey = JSON.stringify([productKey, item.selectedSize || '']);
+        const sizeQuantity = (sizeQuantities.get(sizeKey) || 0) + item.quantity;
+        sizeQuantities.set(sizeKey, sizeQuantity);
+        if (Array.isArray(product.sizeStock) && sizeQuantity > availableStock(product, item.selectedSize)) {
+            throw new ApiError(400, `Insufficient stock for ${product.name} in size ${item.selectedSize}`);
+        }
         const totalQuantity = (productQuantities.get(productKey) || 0) + item.quantity;
         productQuantities.set(productKey, totalQuantity);
         if (product.stock < totalQuantity) {
@@ -290,15 +298,9 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
 
         await session.withTransaction(async () => {
             for (const item of cart.items) {
-                const updateResult = await Product.updateOne(
-                    {
-                        _id: item.productId._id,
-                        stock: { $gte: item.quantity },
-                        isActive: true
-                    },
-                    { $inc: { stock: -item.quantity } },
-                    { session }
-                );
+                const updateResult = await changeOrderStock(Product, {
+                    productId: item.productId._id, selectedSize: item.selectedSize, quantity: item.quantity,
+                }, session);
 
                 if (updateResult.modifiedCount !== 1) {
                     throw new ApiError(400, `${item.productId.name} is no longer available in the requested quantity`);
@@ -436,6 +438,15 @@ const createRazorpayPaymentOrderService = async (userId, data, checkoutRequestId
     return buildRazorpayPaymentOrderResponse(order, keyId);
 };
 
+const isCompletedRazorpayPayment = (order, data) => (
+    order?.payment?.method === PAYMENT_METHODS.RAZORPAY
+    && order.payment.status === PAYMENT_STATUS.PAID
+    && order.payment.transactionId === data.razorpayPaymentId
+    && order.payment.paymentDetails?.razorpayOrderId === data.razorpayOrderId
+    && order.payment.paymentDetails?.razorpayPaymentId === data.razorpayPaymentId
+    && order.payment.paymentDetails?.razorpaySignatureVerified === true
+);
+
 const verifyRazorpayPaymentService = async (userId, data) => {
     const paymentOrder = await Order.findOne({ _id: data.orderId, userId });
 
@@ -445,8 +456,6 @@ const verifyRazorpayPaymentService = async (userId, data) => {
 
     if (
         paymentOrder.payment.method !== PAYMENT_METHODS.RAZORPAY
-        || paymentOrder.payment.status !== PAYMENT_STATUS.PENDING
-        || paymentOrder.orderStatus !== ORDER_STATUS.PENDING
     ) {
         throw new ApiError(400, 'This payment order cannot be verified');
     }
@@ -461,27 +470,33 @@ const verifyRazorpayPaymentService = async (userId, data) => {
         throw new ApiError(400, 'Razorpay payment signature verification failed');
     }
 
+    // A lost HTTP response must not turn a successfully paid order into an error.
+    // Ownership, gateway order ID and signature have all been checked above.
+    if (isCompletedRazorpayPayment(paymentOrder, data)) return paymentOrder;
+    if (paymentOrder.payment.status !== PAYMENT_STATUS.PENDING || paymentOrder.orderStatus !== ORDER_STATUS.PENDING) {
+        throw new ApiError(400, 'This payment order cannot be verified');
+    }
+
     const session = await mongoose.startSession();
 
     try {
         let verifiedOrder;
+        let completedNow = false;
 
         await session.withTransaction(async () => {
+            // MongoDB may rerun this callback after a concurrent write conflict.
+            completedNow = false;
             const order = await Order.findOne({ _id: data.orderId, userId }).session(session);
+            if (isCompletedRazorpayPayment(order, data)) {
+                verifiedOrder = order;
+                return;
+            }
             if (!order || order.payment.status !== PAYMENT_STATUS.PENDING || order.orderStatus !== ORDER_STATUS.PENDING) {
                 throw new ApiError(400, 'This payment order has already been processed');
             }
 
             for (const item of order.orderItems) {
-                const updateResult = await Product.updateOne(
-                    {
-                        _id: item.productId,
-                        stock: { $gte: item.quantity },
-                        isActive: true
-                    },
-                    { $inc: { stock: -item.quantity } },
-                    { session }
-                );
+                const updateResult = await changeOrderStock(Product, item, session);
 
                 if (updateResult.modifiedCount !== 1) {
                     throw new ApiError(400, `${item.name} is no longer available in the requested quantity`);
@@ -512,9 +527,10 @@ const verifyRazorpayPaymentService = async (userId, data) => {
             );
 
             verifiedOrder = order;
+            completedNow = true;
         });
 
-        notifyOrderPlaced(verifiedOrder);
+        if (completedNow) notifyOrderPlaced(verifiedOrder);
         return verifiedOrder;
     } finally {
         await session.endSession();
@@ -663,11 +679,7 @@ const updateOrderStatusService = async (id, data, actor = null) => {
                     order.orderStatus === ORDER_STATUS.DELIVERED)
             ) {
                 for (const item of order.orderItems) {
-                    await Product.updateOne(
-                        { _id: item.productId },
-                        { $inc: { stock: item.quantity } },
-                        { session }
-                    );
+                    await changeOrderStock(Product, item, session, true);
                 }
 
                 if (order.appliedCoupon?.code) {
@@ -850,11 +862,7 @@ const cancelMyOrderService = async (userId, id, data) => {
             }
 
             for (const item of order.orderItems) {
-                await Product.updateOne(
-                    { _id: item.productId },
-                    { $inc: { stock: item.quantity } },
-                    { session }
-                );
+                await changeOrderStock(Product, item, session, true);
             }
 
             if (order.appliedCoupon?.code) {

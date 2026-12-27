@@ -9,6 +9,7 @@ const User = require('../modules/users/user.models');
 const Category = require('../modules/categories/category.model');
 const Subcategory = require('../modules/subcategories/subcategory.model');
 const Product = require('../modules/products/products.model');
+const { publishScheduledProducts } = require('../modules/products/publish-scheduled');
 const Address = require('../modules/address/address.model');
 const Cart = require('../modules/cart/cart.model');
 const Coupon = require('../modules/coupons/coupon.model');
@@ -159,13 +160,14 @@ describe('e-commerce API smoke flow', () => {
             name: `${marker} Draft`, categoryId, subcategoryId,
             description: 'An incomplete draft for testing publish validation.', price: 1000,
         };
-        response = await request(app).post('/api/products').set(auth(adminToken)).send(incompleteProduct);
+        response = await request(app).post('/api/products').set(auth(adminToken)).send({ ...incompleteProduct, isActive: true });
         expect(response.status).toBe(400);
         expect(response.body.message).toMatch(/primary image/i);
 
         response = await request(app).post('/api/products').set(auth(adminToken))
-            .send({ ...incompleteProduct, images: ['https://example.com/product.jpg'], isActive: false });
+            .send({ ...incompleteProduct, images: ['https://example.com/product.jpg'] });
         expect(response.status).toBe(201);
+        expect(response.body.data.isActive).toBe(false);
         const draftId = response.body.data._id;
         response = await request(app).patch(`/api/products/${draftId}/status`).set(auth(adminToken))
             .send({ isActive: true });
@@ -186,6 +188,7 @@ describe('e-commerce API smoke flow', () => {
                 stock,
                 images: ['https://example.com/product.jpg'],
                 colors: [{ name: 'Red' }],
+                isActive: true,
                 ...attributes,
                 shippingDimensions: {
                     weightKg: 0.25,
@@ -332,16 +335,35 @@ describe('e-commerce API smoke flow', () => {
         expect(response.status).toBe(400);
 
         response = await createProduct(`${marker} Product Two`, `${marker.toLowerCase()}-product-two`, 1, {
-            sizes: ['S'], sizeStock: [{ size: 'S', quantity: 1 }],
+            sizes: ['S'], colors: [{ name: 'Red' }, { name: 'Blue' }],
+            variants: [{ size: 'S', color: 'Red', sku: 'TEST-S-RED', stock: 1, price: 725, image: 'https://example.com/red.jpg' },
+                { size: 'S', color: 'Blue', sku: 'TEST-S-BLUE', stock: 0 }],
         });
         expect(response.status).toBe(201);
         const secondProductId = response.body.data._id;
+        const originalVersion = response.body.data.updatedAt;
+        const restock = {
+            inventoryVersion: originalVersion,
+            variants: [{ size: 'S', color: 'Red', sku: 'TEST-S-RED', stock: 1, price: 725, image: 'https://example.com/red.jpg' },
+                { size: 'S', color: 'Blue', sku: 'TEST-S-BLUE', stock: 0 }],
+        };
+        response = await request(app).patch(`/api/products/${secondProductId}`).set(auth(adminToken)).send(restock);
+        expect(response.status).toBe(200);
+        response = await request(app).patch(`/api/products/${secondProductId}`).set(auth(adminToken)).send(restock);
+        expect(response.status).toBe(409);
 
         response = await request(app)
             .post('/api/cart/add')
             .set(auth(customerToken))
-            .send({ productId: secondProductId, quantity: 1, selectedSize: 'S' });
+            .send({ productId: secondProductId, quantity: 1, selectedSize: 'S', selectedColor: 'Blue' });
+        expect(response.status).toBe(400);
+
+        response = await request(app)
+            .post('/api/cart/add')
+            .set(auth(customerToken))
+            .send({ productId: secondProductId, quantity: 1, selectedSize: 'S', selectedColor: 'Red' });
         expect(response.status).toBe(200);
+        expect(response.body.summary.subtotal).toBe(725);
 
         response = await request(app)
             .post('/api/orders')
@@ -349,6 +371,9 @@ describe('e-commerce API smoke flow', () => {
             .send({ shippingAddressId: addressId, paymentMethod: 'COD', deliveryNotes: `${marker} cancellation` });
         expect(response.status).toBe(201);
         const secondOrderId = response.body.data.order._id;
+        expect(response.body.data.order.orderItems[0]).toMatchObject({
+            unitPrice: 725, variantSku: 'TEST-S-RED', image: 'https://example.com/red.jpg',
+        });
         expect((await Product.findById(secondProductId)).stock).toBe(0);
 
         response = await request(app)
@@ -358,7 +383,19 @@ describe('e-commerce API smoke flow', () => {
         expect(response.status).toBe(200);
         expect(response.body.data.order.orderStatus).toBe('CANCELLED');
         expect((await Product.findById(secondProductId)).stock).toBe(1);
-        expect((await Product.findById(secondProductId)).sizeStock[0].quantity).toBe(1);
+        expect((await Product.findById(secondProductId)).variants.map(({ stock }) => stock)).toEqual([1, 0]);
+
+        const tomorrow = new Date(Date.now() + 86400000);
+        response = await createProduct(`${marker} Scheduled`, `${marker.toLowerCase()}-scheduled`, 1, {
+            publishAt: tomorrow.toISOString(),
+        });
+        expect(response.status).toBe(201);
+        const scheduledId = response.body.data._id;
+        expect(response.body.data.isActive).toBe(false);
+        await publishScheduledProducts();
+        expect((await Product.findById(scheduledId)).isActive).toBe(false);
+        await publishScheduledProducts(tomorrow);
+        expect((await Product.findById(scheduledId)).isActive).toBe(true);
     }, 60000);
 
     test('concurrent and repeated payment verification commits stock once in a real transaction', async () => {

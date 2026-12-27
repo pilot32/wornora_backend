@@ -100,6 +100,23 @@ const productSchema = new mongoose.Schema(
             }, { _id: false })],
             default: undefined,
         },
+        variants: {
+            type: [new mongoose.Schema({
+                size: { type: String, default: '' }, color: { type: String, default: '' },
+                sku: { type: String, required: true }, stock: { type: Number, min: 0, required: true },
+                price: { type: Number, min: 0 }, image: String,
+            }, { _id: false })],
+            default: undefined,
+        },
+        sku: { type: String, trim: true },
+        barcode: { type: String, trim: true },
+        metaTitle: String,
+        metaDescription: String,
+        imageAlt: String,
+        hsnCode: String,
+        gstRate: Number,
+        publishAt: Date,
+        unallocatedReturnStock: { type: Number, default: 0 },
 
         images: [{
             type: String

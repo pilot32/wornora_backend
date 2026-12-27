@@ -55,6 +55,7 @@ const createReturnRequestService = async (userId, orderId, data) => {
         name: item.name,
         quantity: item.quantity,
         selectedSize: item.selectedSize || '',
+        variantSku: item.variantSku,
         selectedColor: item.selectedColor || '',
         unitPrice: item.unitPrice,
     }));

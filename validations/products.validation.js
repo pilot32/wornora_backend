@@ -23,6 +23,23 @@ const colorSchema = Joi.object({
 });
 
 const productAttributeFields = {
+    variants: Joi.array().min(1).max(200).items(Joi.object({
+        size: Joi.string().trim().max(50).allow('').default(''),
+        color: Joi.string().trim().max(50).allow('').default(''),
+        sku: Joi.string().trim().max(80).required(),
+        stock: Joi.number().integer().min(0).max(1000000).required(),
+        price: Joi.number().precision(2).min(0).allow(null).optional(),
+        image: Joi.string().uri({ scheme: ['http', 'https'] }).allow('').optional(),
+    })).optional(),
+    sku: Joi.string().trim().max(80).allow('').optional(),
+    barcode: Joi.string().trim().max(80).allow('').optional(),
+    metaTitle: Joi.string().trim().max(70).allow('').optional(),
+    metaDescription: Joi.string().trim().max(160).allow('').optional(),
+    imageAlt: Joi.string().trim().max(160).allow('').optional(),
+    hsnCode: Joi.string().trim().pattern(/^\d{4,8}$/).allow('').optional(),
+    gstRate: Joi.number().min(0).max(100).precision(2).allow(null).optional(),
+    publishAt: Joi.date().iso().allow(null).optional(),
+    inventoryVersion: Joi.date().iso().optional(),
     sizeStock: Joi.array().min(1).max(30).items(Joi.object({
         size: Joi.string().trim().max(50).required(),
         quantity: Joi.number().integer().min(0).max(1000000).required(),
@@ -218,7 +235,7 @@ const createProductSchema = Joi.object({
     }),
 
     images: Joi.array()
-    .items(Joi.string().uri())
+    .max(10).items(Joi.string().uri({ scheme: ['http', 'https'] }))
     .optional()
     .messages({
         'array.base': 'Images must be an array',
@@ -226,7 +243,7 @@ const createProductSchema = Joi.object({
     }),
 
     isActive: Joi.boolean()
-    .default(true)
+    .default(false)
     .optional(),
 
     featured: Joi.boolean()
@@ -329,7 +346,7 @@ const updateProductSchema = Joi.object({
     }),
 
     images: Joi.array()
-    .items(Joi.string().uri())
+    .max(10).items(Joi.string().uri({ scheme: ['http', 'https'] }))
     .optional()
     .messages({
         'string.uri': 'Each image must be a valid URL'
@@ -488,7 +505,7 @@ const getAllProductsSchema = Joi.object({
     }),
 
     sortBy: Joi.string()
-    .valid('price', 'name', 'createdAt', 'updatedAt')
+    .valid('price', 'name', 'stock', 'sku', 'createdAt', 'updatedAt')
     .default('createdAt')
     .optional(),
 

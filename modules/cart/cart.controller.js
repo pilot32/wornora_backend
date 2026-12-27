@@ -1,3 +1,4 @@
+const { resolveSelection } = require('../products/product-variants');
 const { availableStock } = require('../products/size-stock');
 const Cart = require('./cart.model');
 const Product = require('../products/products.model');
@@ -7,14 +8,9 @@ const {
     calculateCouponDiscount
 } = require('../coupons/coupon.service');
 
-const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock isActive sizes colors sizeStock';
+const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock isActive sizes colors sizeStock variants imageAlt';
 
-const getEffectivePrice = (product) => {
-    if (!product) return 0;
-    return product.discountedPrice != null && product.discountedPrice > 0
-        ? product.discountedPrice
-        : product.price;
-};
+const getEffectivePrice = (product, selection) => resolveSelection(product, selection.selectedSize, selection.selectedColor).price;
 
 const populateCart = (cart) => cart.populate('items.productId', PRODUCT_POPULATE_FIELDS);
 
@@ -32,7 +28,7 @@ const syncCartPrices = async (cart) => {
         const product = item.productId;
 
         if (product && typeof product === 'object') {
-            const currentPrice = getEffectivePrice(product);
+            const currentPrice = getEffectivePrice(product, item);
             if (item.priceAddition !== currentPrice) {
                 item.priceAddition = currentPrice;
                 changed = true;
@@ -144,15 +140,15 @@ const addToCart = async (req,res) => {
         if (productQuantity + quantity > product.stock) {
             return res.status(400).json({ message: `Cannot add to cart. Only ${product.stock} items in stock.` });
         }
-        if (Array.isArray(product.sizeStock)) {
+        if (Array.isArray(product.sizeStock) || product.variants?.length) {
             const sizeQuantity = cart.items.reduce((total, item) =>
-                total + (item.productId.toString() === productId && item.selectedSize === selectedSize ? item.quantity : 0), 0);
-            if (sizeQuantity + quantity > availableStock(product, selectedSize)) {
+                total + (item.productId.toString() === productId && item.selectedSize === selectedSize && (!product.variants?.length || item.selectedColor === selectedColor) ? item.quantity : 0), 0);
+            if (sizeQuantity + quantity > availableStock(product, selectedSize, selectedColor)) {
                 return res.status(400).json({ message: 'Insufficient stock for the selected size.' });
             }
         }
         const existingItemIndex = cart.items.findIndex((item)=> item.productId.toString() === productId && sameSelection(item, selection));
-        const productPrice = getEffectivePrice(product);
+        const productPrice = getEffectivePrice(product, selection);
         
         if(existingItemIndex >= 0){
             const newQuantity = cart.items[existingItemIndex].quantity + quantity;
@@ -232,16 +228,16 @@ const updateQuantity = async (req,res) => {
             return res.status(400).json({message: `Cannot update quantity. Only ${product.stock} items in stock.`});
         }
 
-        if (Array.isArray(product.sizeStock)) {
+        if (Array.isArray(product.sizeStock) || product.variants?.length) {
             const otherSizeQuantity = cart.items.reduce((total, line) =>
-                total + (line !== item && line.productId.toString() === productId && line.selectedSize === item.selectedSize ? line.quantity : 0), 0);
-            if (quantity + otherSizeQuantity > availableStock(product, item.selectedSize)) {
+                total + (line !== item && line.productId.toString() === productId && line.selectedSize === item.selectedSize && (!product.variants?.length || line.selectedColor === item.selectedColor) ? line.quantity : 0), 0);
+            if (quantity + otherSizeQuantity > availableStock(product, item.selectedSize, item.selectedColor)) {
                 return res.status(400).json({ message: 'Insufficient stock for the selected size.' });
             }
         }
 
         item.quantity = quantity;
-        item.priceAddition = getEffectivePrice(product);
+        item.priceAddition = getEffectivePrice(product, item);
         await cart.save();
         const response = await buildCartResponse(cart, userId);
         res.status(200).json({

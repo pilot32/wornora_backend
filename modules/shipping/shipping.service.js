@@ -1,3 +1,4 @@
+const { resolveSelection } = require('../products/product-variants');
 const Cart = require('../cart/cart.model');
 const { getAddressByIdService } = require('../address/address.service');
 const { validateCouponForCartService } = require('../coupons/coupon.service');
@@ -89,16 +90,14 @@ const quoteCartShipment = async ({ cart, shippingAddress, paymentMethod, declare
 
 const getShippingQuoteForCartService = async (userId, data) => {
     const [cart, shippingAddress] = await Promise.all([
-        Cart.findOne({ userId }).populate('items.productId', 'name isActive price discountedPrice shippingDimensions'),
+        Cart.findOne({ userId }).populate('items.productId', 'name isActive price discountedPrice shippingDimensions variants'),
         getAddressByIdService(userId, data.shippingAddressId)
     ]);
 
     const subTotal = cart?.items.reduce((sum, item) => {
         const product = item.productId;
         const productPrice = product && typeof product === 'object'
-            ? (product.discountedPrice != null && product.discountedPrice > 0
-                ? product.discountedPrice
-                : product.price)
+            ? resolveSelection(product, item.selectedSize, item.selectedColor).price
             : undefined;
         const unitPrice = productPrice ?? item.priceAddition ?? 0;
         return sum + (unitPrice * item.quantity);

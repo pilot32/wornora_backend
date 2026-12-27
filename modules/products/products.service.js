@@ -3,6 +3,7 @@ const Category = require('../categories/category.model');
 const Subcategory = require('../subcategories/subcategory.model');
 const slugify = require('slugify');
 const ApiError = require('../../utils/apiError');
+const { prepareVariants } = require('./product-variants');
 const { prepareSizeStock } = require('./size-stock');
 
 const requirePublishableProduct = ({ isActive, images, colors }) => {
@@ -16,8 +17,23 @@ const requirePublishableProduct = ({ isActive, images, colors }) => {
 const parseBooleanFilter = (value) => value === true || value === 'true';
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+function preparePublication(data, current = {}) {
+    if (data.publishAt) {
+        if (new Date(data.publishAt) <= new Date()) throw new ApiError(400, 'Choose a publish time in the future');
+        data.isActive = false;
+    }
+    if (data.isActive === true) data.publishAt = null;
+    const scheduled = data.publishAt === undefined ? current.publishAt : data.publishAt;
+    requirePublishableProduct({
+        isActive: scheduled ? true : data.isActive ?? current.isActive,
+        images: data.images ?? current.images,
+        colors: data.colors ?? current.colors,
+    });
+}
+
 const createProductService = async (data) => {
-    prepareSizeStock(data);
+    data.isActive ??= false;
+    if (!prepareVariants(data)) prepareSizeStock(data);
     const {
         name,
         categoryId,
@@ -34,7 +50,6 @@ const createProductService = async (data) => {
         tags,
         careInstructions,
         shippingDimensions,
-        isActive,
         featured,
         newArrival,
     } = data;
@@ -57,7 +72,7 @@ const createProductService = async (data) => {
     }
 
     // Generate slug from name and check for duplicates
-    const generatedSlug = slugify(name, {
+    const generatedSlug = data.slug || slugify(name, {
         lower: true,
         strict: true
     });
@@ -71,7 +86,7 @@ const createProductService = async (data) => {
         throw new ApiError(400, 'Discounted price cannot exceed actual price');
     }
 
-    requirePublishableProduct(data);
+    preparePublication(data);
 
     // Create product
     const product = await Product.create({
@@ -84,6 +99,15 @@ const createProductService = async (data) => {
         discountedPrice: discountedPrice ?? null,
         stock: stock ?? 0,
         sizeStock: data.sizeStock,
+        variants: data.variants,
+        sku: data.sku,
+        barcode: data.barcode,
+        metaTitle: data.metaTitle,
+        metaDescription: data.metaDescription,
+        imageAlt: data.imageAlt,
+        hsnCode: data.hsnCode,
+        gstRate: data.gstRate,
+        publishAt: data.publishAt,
         images: images || [],
         style: style || '',
         material: material || '',
@@ -92,7 +116,7 @@ const createProductService = async (data) => {
         tags: tags || [],
         careInstructions: careInstructions || '',
         shippingDimensions,
-        isActive: isActive !== undefined ? isActive : true,
+        isActive: data.isActive,
         featured: featured !== undefined ? featured : false,
         newArrival: newArrival !== undefined ? newArrival : false
     });
@@ -167,6 +191,7 @@ const getAllProductsService = async (query) => {
 
     const sort = {};
     sort[sortBy] = sortOrder === 'desc' ? -1 : 1;
+    sort._id = sort[sortBy];
 
     const [products, total] = await Promise.all([
         Product.find(filter)
@@ -205,21 +230,15 @@ const getProductByIdService = async (id) => {
 
 const updateProductByIdService = async (id, data) => {
     const updateData = { ...data };
-
-    // Regenerate slug if name is changed
-    if (updateData.name) {
-        updateData.slug = slugify(updateData.name, {
-            lower: true,
-            strict: true
-        });
-    }
+    const inventoryVersion = updateData.inventoryVersion;
+    delete updateData.inventoryVersion;
 
     // Get the current product from the db to compare with updated values
     const currentProduct = await Product.findById(id);
     if (!currentProduct) {
         throw new ApiError(404, 'Product not found');
     }
-    prepareSizeStock(updateData, currentProduct);
+    if (!prepareVariants(updateData, currentProduct)) prepareSizeStock(updateData, currentProduct);
 
     // Check if duplicate slug exists
     if (updateData.slug) {
@@ -264,21 +283,20 @@ const updateProductByIdService = async (id, data) => {
         throw new ApiError(400, 'Discounted price cannot exceed actual price');
     }
 
-    requirePublishableProduct({
-        isActive: updateData.isActive ?? currentProduct.isActive,
-        images: updateData.images ?? currentProduct.images,
-        colors: updateData.colors ?? currentProduct.colors,
-    });
+    preparePublication(updateData, currentProduct);
 
     // Update product
-    const product = await Product.findByIdAndUpdate(
-        id,
-        updateData,
-        { new: true, runValidators: true }
-    )
+    const options = { new: true, runValidators: true };
+    const update = updateData.variants
+        ? Product.findOneAndUpdate(
+            { _id: id, updatedAt: inventoryVersion ?? currentProduct.updatedAt }, updateData, options
+        )
+        : Product.findByIdAndUpdate(id, updateData, options);
+    const product = await update
         .populate('categoryId', 'name slug')
         .populate('subcategoryId', 'name slug');
 
+    if (!product) throw new ApiError(409, 'This product changed while you were editing. Reopen it and check the latest stock.');
     return product;
 };
 
@@ -290,7 +308,7 @@ const updateProductStatusByIdService = async (id, isActive) => {
     }
     const product = await Product.findByIdAndUpdate(
         id,
-        { isActive },
+        { isActive, publishAt: null },
         { new: true }
     )
         .populate('categoryId', 'name')
@@ -322,7 +340,7 @@ const updateProductFeaturedStatusByIdService = async (id, featured) => {
 const deleteProductByIdService = async (id) => {
     const product = await Product.findByIdAndUpdate(
         id,
-        { isActive: false },
+        { isActive: false, publishAt: null },
         { new: true }
     );
 

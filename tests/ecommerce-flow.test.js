@@ -450,6 +450,7 @@ describe('e-commerce API smoke flow', () => {
         };
         const queryProduct = () => request(app).get(`/api/customer/products/${variant._id}`);
         const adminPost = (path) => request(app).post(`${portal}${path}`).set(auth(adminToken));
+        const saleNavigation = () => request(app).get('/api/customer/sale-navigation');
         const quote = () => request(app).post('/api/shipping/quote').set(auth(customerToken))
             .send({ shippingAddressId: addressId, paymentMethod: 'COD' });
         expect((await request(app).post(`${portal}/product-options`).set(auth(customerToken)).send({ scope: 'SHOP' })).status).toBe(403);
@@ -474,6 +475,7 @@ describe('e-commerce API smoke flow', () => {
         const draft = await adminPost('').send(campaign);
         expect(draft.status).toBe(201);
         const saleId = draft.body.sale._id;
+        expect((await saleNavigation()).body).toEqual({ name: null });
         expect((await queryProduct()).body.product.storefrontPricing.price).toBe(725);
         expect((await adminPost(`/${saleId}/publish`)).body.sale.status).toBe('LIVE');
 
@@ -488,8 +490,12 @@ describe('e-commerce API smoke flow', () => {
         expect(scheduled.body.sale.excludedProductIds).toEqual([productId]);
         const scheduledId = scheduled.body.sale._id;
         expect((await adminPost(`/${scheduledId}/publish`)).body.sale.status).toBe('SCHEDULED');
+        expect((await saleNavigation()).body).toEqual({ name: campaign.name });
         expect((await activeSales(future)).some((row) => String(row._id) === scheduledId)).toBe(true);
         expect((await activeSales(end)).some((row) => String(row._id) === scheduledId)).toBe(false);
+        const overlap = await Sale.create({ ...campaign, name: `${marker} Overlap`, state: 'PUBLISHED' });
+        expect((await saleNavigation()).body).toEqual({ name: null });
+        expect((await adminPost(`/${overlap._id}/end`)).body.sale.status).toBe('ENDED');
 
         expect((await queryProduct()).body.product.storefrontPricing).toMatchObject({ price: 600, originalPrice: 725, onCampaign: true });
         const catalog = await request(app).get('/api/customer/products').query({ campaignOnly: true, maxPrice: 600, sortBy: 'price' });
@@ -514,6 +520,7 @@ describe('e-commerce API smoke flow', () => {
         const checkout = (expectedPricingKey) => request(app).post('/api/orders').set(auth(customerToken))
             .set('Idempotency-Key', orderKey).send({ shippingAddressId: addressId, expectedPricingKey });
         expect((await adminPost(`/${saleId}/pause`)).body.sale.status).toBe('PAUSED');
+        expect((await saleNavigation()).body).toEqual({ name: null });
         expect((await checkout(reviewed.body.data.pricingKey)).status).toBe(409);
         expect((await adminPost(`/${saleId}/resume`)).body.sale.status).toBe('LIVE');
         const ready = (await quote()).body.data;
@@ -522,6 +529,7 @@ describe('e-commerce API smoke flow', () => {
         expect(placed.body.data.order).toMatchObject({ grandTotal: ready.grandTotal, couponSubtotal: 800 });
         expect(placed.body.data.order.orderItems[0]).toMatchObject({ unitPrice: 600, sale: { id: saleId } });
         expect((await adminPost(`/${saleId}/end`)).body.sale.status).toBe('ENDED');
+        expect((await saleNavigation()).body).toEqual({ name: null });
         expect((await queryProduct()).body.product.storefrontPricing.onCampaign).toBe(false);
         expect((await checkout(ready.pricingKey)).body.data.order.grandTotal).toBe(ready.grandTotal);
     }, 30000);

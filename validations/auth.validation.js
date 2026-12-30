@@ -21,8 +21,24 @@ const updateProfileSchema = Joi.object({
     phone: Joi.string().trim().max(20).allow('').optional(),
 });
 
+const email = Joi.string().email().trim().lowercase().max(254).required();
+const password = Joi.string().max(128).required();
+const challengeId = Joi.string().guid({ version: 'uuidv4' }).required();
+const startSignupSchema = Joi.object({
+    name: Joi.string().trim().min(2).max(80).required(),
+    email,
+    password: password.min(15),
+});
+const resendSignupSchema = Joi.object({ challengeId });
+const verifySignupSchema = Joi.object({ challengeId, code: Joi.string().pattern(/^\d{6}$/).required() });
+const passwordSignInSchema = Joi.object({ email, password });
+
 module.exports = {
     requestOtpSchema,
     verifyOtpSchema,
     updateProfileSchema,
+    startSignupSchema,
+    resendSignupSchema,
+    verifySignupSchema,
+    passwordSignInSchema,
 };

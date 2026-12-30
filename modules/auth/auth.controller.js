@@ -1,30 +1,15 @@
 const bcrypt = require('bcrypt');
 const { OAuth2Client } = require('google-auth-library');
 const crypto = require('crypto');
-const jwt = require('jsonwebtoken');
 const User = require('../users/user.models');
 const USER_ROLES = require('../../constants/roles');
 const { sendOtpEmail } = require('./otp-email.service');
 const { notifyUserWelcome } = require('../notifications/order-notification.service');
+const { getAdminEmails, isWhitelistedAdminEmail, requiresAdminOtp, createToken } = require('./session');
 
 const OTP_EXPIRY_MS = 10 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
-
-const getAdminEmails = () => (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean);
-
-const isWhitelistedAdminEmail = (email) => (
-    getAdminEmails().includes((email || '').trim().toLowerCase())
-);
-
-const createToken = (user) => jwt.sign(
-    { userId: user._id, role: user.role },
-    process.env.JWT_SECRET,
-    { expiresIn: '7d' }
-);
 
 const googleClient = new OAuth2Client();
 
@@ -214,12 +199,15 @@ const getProfile = async (req, res) => {
 
         let token;
         const tokenRole = req.user.jwtRole || req.user.role;
+        if (req.user.authMethod === 'password' && requiresAdminOtp(user)) {
+            return res.status(401).json({ message: 'Sign in with an email code to continue.' });
+        }
         if (isWhitelistedAdminEmail(user.email) && user.role !== USER_ROLES.ADMIN) {
             user.role = USER_ROLES.ADMIN;
             await user.save();
-            token = createToken(user);
+            token = createToken(user, req.user.authMethod);
         } else if (tokenRole !== user.role) {
-            token = createToken(user);
+            token = createToken(user, req.user.authMethod);
         }
 
         return res.status(200).json({

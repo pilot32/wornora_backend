@@ -11,7 +11,7 @@ const Address = require('../modules/address/address.model');
 const Cart = require('../modules/cart/cart.model');
 const Order = require('../modules/order/order.model');
 
-const baseUrl = 'http://127.0.0.1:5000/api';
+const baseUrl = 'http://127.0.0.1:5001/api';
 const marker = `MOCK-SHIPPING-${Date.now()}`;
 const customerEmail = `${marker.toLowerCase()}-customer@example.com`;
 const adminEmail = `${marker.toLowerCase()}-admin@example.com`;

@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../modules/users/user.models');
+const { requiresAdminOtp } = require('../modules/auth/session');
 
 const optionalAuthMiddleware = async (req, res, next) => {
     try {
@@ -19,7 +20,7 @@ const optionalAuthMiddleware = async (req, res, next) => {
 
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
         const user = await User.findById(decoded.userId);
-        if (!user || user.isBlocked) {
+        if (!user || user.isBlocked || (decoded.authMethod === 'password' && requiresAdminOtp(user))) {
             return next();
         }
 

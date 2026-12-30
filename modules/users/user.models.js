@@ -20,6 +20,7 @@ const userSchema = new mongoose.Schema(
             default: false,
         },
         googleSubject: { type: String, unique: true, sparse: true, select: false },
+        passwordHash: { type: String, select: false },
         phone: {
             type: String,
             trim: true,
@@ -66,6 +67,7 @@ userSchema.methods.toJSON = function () {
     delete user.loginOtpAttempts;
     delete user.loginOtpLastSentAt;
     delete user.googleSubject;
+    delete user.passwordHash;
     return user;
 };
 

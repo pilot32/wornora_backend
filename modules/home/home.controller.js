@@ -1,4 +1,5 @@
 const HeroSlide = require('./heroSlide.model');
+const AuthSlide = require('./authSlide.model');
 const PromoBanner = require('./promoBanner.model');
 const CategoryTile = require('./categoryTile.model');
 const asyncHandler = require('../../utils/asyncHandler');
@@ -75,6 +76,64 @@ const deleteHeroSlide = asyncHandler(async (req, res) => {
 
     res.status(200).json(
         new ApiResponse(200, 'Hero slide deleted successfully')
+    );
+});
+
+// ─── Auth Page Slides ────────────────────────────────────────────────────────
+
+const getAuthSlides = asyncHandler(async (req, res) => {
+    const slides = await AuthSlide.find({ isActive: true }).sort({ order: 1, createdAt: -1 });
+    res.status(200).json(
+        new ApiResponse(200, 'Auth page slides fetched successfully', slides)
+    );
+});
+
+const getAdminAuthSlides = asyncHandler(async (req, res) => {
+    const slides = await AuthSlide.find({}).sort({ order: 1, createdAt: -1 });
+    res.status(200).json(
+        new ApiResponse(200, 'Auth page slides fetched successfully', slides)
+    );
+});
+
+const createAuthSlide = asyncHandler(async (req, res) => {
+    const slide = await AuthSlide.create(req.body);
+    res.status(201).json(
+        new ApiResponse(201, 'Auth page slide created successfully', slide)
+    );
+});
+
+const updateAuthSlide = asyncHandler(async (req, res) => {
+    const slide = await AuthSlide.findByIdAndUpdate(
+        req.params.id,
+        req.body,
+        { new: true, runValidators: true }
+    );
+    if (!slide) throw new ApiError(404, 'Auth page slide not found');
+
+    res.status(200).json(
+        new ApiResponse(200, 'Auth page slide updated successfully', slide)
+    );
+});
+
+const updateAuthSlideStatus = asyncHandler(async (req, res) => {
+    const slide = await AuthSlide.findByIdAndUpdate(
+        req.params.id,
+        { isActive: req.body.isActive },
+        { new: true, runValidators: true }
+    );
+    if (!slide) throw new ApiError(404, 'Auth page slide not found');
+
+    res.status(200).json(
+        new ApiResponse(200, 'Auth page slide status updated successfully', slide)
+    );
+});
+
+const deleteAuthSlide = asyncHandler(async (req, res) => {
+    const slide = await AuthSlide.findByIdAndDelete(req.params.id);
+    if (!slide) throw new ApiError(404, 'Auth page slide not found');
+
+    res.status(200).json(
+        new ApiResponse(200, 'Auth page slide deleted successfully')
     );
 });
 
@@ -245,6 +304,13 @@ module.exports = {
     updateHeroSlide,
     updateHeroSlideStatus,
     deleteHeroSlide,
+    // Auth Page Slides
+    getAuthSlides,
+    getAdminAuthSlides,
+    createAuthSlide,
+    updateAuthSlide,
+    updateAuthSlideStatus,
+    deleteAuthSlide,
     // Promo Banners
     getPromoBanners,
     createPromoBanner,

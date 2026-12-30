@@ -42,15 +42,19 @@ describe('otp-email.service with Brevo SDK', () => {
         await sendOtpEmail({ to: 'user@example.com', code: '654321' });
 
         expect(BrevoClient).toHaveBeenCalledWith({ apiKey: 'test-brevo-key' });
-        expect(mockSendTransacEmail).toHaveBeenCalledWith(
+        const [message] = mockSendTransacEmail.mock.calls[0];
+        expect(message).toEqual(
             expect.objectContaining({
                 sender: { name: 'Wornora', email: 'orders@wornora.com' },
                 to: [{ email: 'user@example.com' }],
                 subject: 'Your Wornora sign-in code',
-                htmlContent: expect.stringContaining('654321'),
+                htmlContent: expect.stringContaining('WORNORA'),
                 textContent: expect.stringContaining('654321'),
             })
         );
+        expect(message.htmlContent).toContain('Your sign-in code');
+        expect(message.htmlContent).toContain('654321');
+        expect(message.htmlContent).toContain('10 minutes');
     });
 
     test('throws if BREVO_API_KEY or EMAIL_FROM is missing in brevo mode', async () => {

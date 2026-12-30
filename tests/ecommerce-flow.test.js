@@ -6,6 +6,8 @@ const request = require('supertest');
 const app = require('../app');
 
 const User = require('../modules/users/user.models');
+const SignupChallenge = require('../modules/auth/signup-challenge.model');
+const USER_ROLES = require('../constants/roles');
 const Category = require('../modules/categories/category.model');
 const Subcategory = require('../modules/subcategories/subcategory.model');
 const Product = require('../modules/products/products.model');
@@ -94,6 +96,49 @@ afterAll(async () => {
 }, 30000);
 
 describe('e-commerce API smoke flow', () => {
+    test('activates the password only after signup verification and keeps admin access on email OTP', async () => {
+        const email = `${marker.toLowerCase()}-password@example.com`;
+        const password = 'A long test password for signup';
+        const signup = await request(app).post('/api/auth/signup').send({ name: 'Signup Customer', email, password });
+        expect(signup.status).toBe(202);
+        const { challengeId } = signup.body;
+        const verify = (code, id = challengeId) => request(app).post('/api/auth/signup/verify').send({ challengeId: id, code });
+        const passwordLogin = (value = password) => request(app).post('/api/auth/password-login').send({ email, password: value });
+
+        expect(await User.exists({ email })).toBeNull();
+        expect((await passwordLogin()).status).toBe(401);
+        expect((await request(app).post('/api/auth/verify-otp').send({ email, code: otpCode })).status).toBe(400);
+        expect((await verify(otpCode, crypto.randomUUID())).status).toBe(400);
+        expect((await verify('654321')).status).toBe(400);
+        expect((await request(app).post('/api/auth/signup/resend').send({ challengeId })).status).toBe(429);
+
+        await SignupChallenge.updateOne({ challengeId }, { sentAt: new Date(Date.now() - 61000) });
+        randomIntSpy.mockReturnValueOnce(345678);
+        expect((await request(app).post('/api/auth/signup/resend').send({ challengeId })).status).toBe(202);
+        expect((await verify(otpCode)).status).toBe(400);
+        const verified = await verify('345678');
+        expect(verified.status).toBe(201);
+        expect(verified.body.user).toMatchObject({ email, emailVerified: true, role: USER_ROLES.USER });
+        expect(verified.body.user).not.toHaveProperty('passwordHash');
+        expect((await verify('345678')).status).toBe(400);
+        expect((await passwordLogin('an incorrect password')).status).toBe(401);
+        const signedIn = await passwordLogin();
+        expect(signedIn.status).toBe(200);
+        expect(signedIn.body.user).not.toHaveProperty('passwordHash');
+
+        const duplicate = await request(app).post('/api/auth/signup').send({ name: 'Duplicate Signup', email, password: 'A different test password' });
+        expect(duplicate.status).toBe(202);
+        expect((await verify(otpCode, duplicate.body.challengeId)).status).toBe(400);
+
+        await User.updateOne({ email }, { role: USER_ROLES.ADMIN });
+        expect((await passwordLogin()).status).toBe(401);
+        expect((await request(app).get('/api/auth/profile').set(auth(signedIn.body.token))).status).toBe(401);
+        expect((await request(app).post('/api/auth/request-otp').send({ email })).status).toBe(200);
+        const otpLogin = await request(app).post('/api/auth/verify-otp').send({ email, code: otpCode });
+        expect(otpLogin.status).toBe(200);
+        expect((await request(app).post('/api/auth/test-admin').set(auth(otpLogin.body.token))).status).toBe(200);
+    }, 20000);
+
     test('migrates legacy checkout index while preserving unique keyed requests', async () => {
         const collection = mongoose.connection.db.collection('checkout_index_migration_test');
         await collection.createIndex({ userId: 1, checkoutRequestId: 1 }, { unique: true, sparse: true });

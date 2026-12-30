@@ -81,6 +81,47 @@ const updateHeroSlideSchema = Joi.object({
     'object.min': 'At least one field is required for update',
 });
 
+// ─── Auth Page Slides ────────────────────────────────────────────────────────
+
+const authSlideCtaSchema = Joi.object({
+    label: Joi.string().trim().max(40).required(),
+    to: Joi.string()
+        .trim()
+        .max(500)
+        .pattern(/^\/(?!\/)/)
+        .required()
+        .messages({
+            'string.pattern.base': 'CTA destination must be an internal path beginning with /',
+        }),
+});
+
+const createAuthSlideSchema = Joi.object({
+    eyebrow: Joi.string().trim().max(40).optional().allow(''),
+    title: Joi.string().trim().max(120).optional().allow(''),
+    subtitle: Joi.string().trim().max(280).optional().allow(''),
+    cta: authSlideCtaSchema.optional().allow(null),
+    image: Joi.string().uri().required().messages({
+        'string.uri': 'Image must be a valid URL',
+        'any.required': 'Image is required',
+    }),
+    isActive: Joi.boolean().default(true).optional(),
+    order: Joi.number().integer().min(0).default(0).optional(),
+});
+
+const updateAuthSlideSchema = Joi.object({
+    eyebrow: Joi.string().trim().max(40).optional().allow(''),
+    title: Joi.string().trim().max(120).optional().allow(''),
+    subtitle: Joi.string().trim().max(280).optional().allow(''),
+    cta: authSlideCtaSchema.optional().allow(null),
+    image: Joi.string().uri().optional().messages({
+        'string.uri': 'Image must be a valid URL',
+    }),
+    isActive: Joi.boolean().optional(),
+    order: Joi.number().integer().min(0).optional(),
+}).min(1).messages({
+    'object.min': 'At least one field is required for update',
+});
+
 // ─── Promo Banners ───────────────────────────────────────────────────────────
 
 const createPromoBannerSchema = Joi.object({
@@ -183,6 +224,9 @@ module.exports = {
     // Hero Slides
     createHeroSlideSchema,
     updateHeroSlideSchema,
+    // Auth Page Slides
+    createAuthSlideSchema,
+    updateAuthSlideSchema,
     // Promo Banners
     createPromoBannerSchema,
     updatePromoBannerSchema,

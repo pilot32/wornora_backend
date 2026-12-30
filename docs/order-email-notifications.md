@@ -2,6 +2,8 @@
 
 Order emails are best-effort notifications. Creating an order, changing an order status, updating tracking details, and cancelling an order still succeed if email delivery is unavailable.
 
+All OTP, customer, and admin notification emails use the shared responsive Wornora HTML layout. Individual notifications provide their own message content, while the shared sender adds the branded header, preheader, and footer.
+
 ## Events
 
 - A customer receives an order confirmation after a COD order or verified Razorpay order is placed.

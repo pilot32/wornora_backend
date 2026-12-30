@@ -326,7 +326,7 @@ const getAdminReviewsService = async (query = {}) => {
     const limitNum = Math.max(1, parseInt(limit, 10));
     const skip = (pageNum - 1) * limitNum;
 
-    const [reviews, total] = await Promise.all([
+    const [reviews, total, reviewStats] = await Promise.all([
         Review.find(filter)
             .populate('userId', 'name email')
             .populate('productId', 'name slug images')
@@ -335,11 +335,41 @@ const getAdminReviewsService = async (query = {}) => {
             .limit(limitNum)
             .lean(),
         Review.countDocuments(filter),
+        Review.aggregate([
+            {
+                $group: {
+                    _id: null,
+                    totalReviews: { $sum: 1 },
+                    visibleReviews: {
+                        $sum: {
+                            $cond: [{ $eq: ['$isActive', true] }, 1, 0],
+                        },
+                    },
+                    hiddenReviews: {
+                        $sum: {
+                            $cond: [{ $eq: ['$isActive', true] }, 0, 1],
+                        },
+                    },
+                    averageVisibleRating: {
+                        $avg: {
+                            $cond: [{ $eq: ['$isActive', true] }, '$rating', null],
+                        },
+                    },
+                },
+            },
+        ]),
     ]);
 
     const totalPages = Math.ceil(total / limitNum) || 1;
+    const stats = reviewStats[0] || {};
     return {
         reviews,
+        summary: {
+            totalReviews: stats.totalReviews || 0,
+            visibleReviews: stats.visibleReviews || 0,
+            hiddenReviews: stats.hiddenReviews || 0,
+            averageRating: Number((stats.averageVisibleRating || 0).toFixed(1)),
+        },
         pagination: {
             currentPage: pageNum,
             limit: limitNum,

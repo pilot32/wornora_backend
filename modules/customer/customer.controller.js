@@ -369,7 +369,10 @@ const validateCustomerCoupon = async (req, res) => {
 const getSaleNavigation = async (req, res, next) => {
     try {
         const sales = await activeSales();
-        res.set('Cache-Control', 'no-store').json({ name: sales.length === 1 ? sales[0].name : null });
+        res.set('Cache-Control', 'no-store').json({
+            active: sales.length > 0,
+            name: sales.length === 1 ? sales[0].name : null,
+        });
     } catch (error) {
         next(error);
     }

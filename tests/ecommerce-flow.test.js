@@ -16,6 +16,8 @@ const Address = require('../modules/address/address.model');
 const Cart = require('../modules/cart/cart.model');
 const Coupon = require('../modules/coupons/coupon.model');
 const Order = require('../modules/order/order.model');
+const Sale = require('../modules/sales/sale.model');
+const { activeSales } = require('../modules/sales/sale-pricing');
 const { migrateCheckoutIndex } = require('../utils/migrateCheckoutIndex');
 
 // This suite creates and deletes database records. Never fall back to the
@@ -58,6 +60,7 @@ const cleanup = async () => {
         ]
     });
     await Coupon.deleteMany({ code: { $regex: `^${marker}` } });
+    await Sale.deleteMany({ name: { $regex: `^${marker}` } });
     await Product.deleteMany({ $or: [{ name: { $regex: `^${marker}` } }, { slug: { $regex: `^${marker.toLowerCase()}` } }] });
     await Subcategory.deleteMany({ $or: [{ name: { $regex: `^${marker}` } }, { slug: { $regex: `^${marker.toLowerCase()}` } }] });
     await Category.deleteMany({ $or: [{ name: { $regex: `^${marker}` } }, { slug: { $regex: `^${marker.toLowerCase()}` } }] });
@@ -447,7 +450,7 @@ describe('e-commerce API smoke flow', () => {
         const snapshot = (await Order.findById(firstOrderId)).toObject();
         delete snapshot._id;
         delete snapshot.__v;
-        delete snapshot.checkoutRequestId;
+        snapshot.checkoutRequestId = `${marker}-payment-retry`;
         snapshot.orderNumber = `${marker}-PAYMENT`;
         snapshot.orderStatus = 'PENDING';
         snapshot.appliedCoupon = { code: null };
@@ -455,9 +458,15 @@ describe('e-commerce API smoke flow', () => {
         snapshot.grandTotal = snapshot.subTotal + snapshot.deliveryCharges;
         snapshot.payment = {
             method: 'RAZORPAY', status: 'PENDING',
-            paymentDetails: { razorpayOrderId: 'order_local_integration' },
+            paymentDetails: { razorpayOrderId: 'order_local_integration', amount: Math.round(snapshot.grandTotal * 100), currency: 'INR' },
         };
         const pending = await Order.create(snapshot);
+        const retry = await request(app).post('/api/payments/razorpay/order').set(auth(customerToken))
+            .set('Idempotency-Key', snapshot.checkoutRequestId)
+            .send({ shippingAddressId: addressId, expectedPricingKey: 'a'.repeat(64) });
+        expect(retry.body.data).toMatchObject({
+            orderId: String(pending._id), amount: Math.round(snapshot.grandTotal * 100),
+        });
         const before = (await Product.findById(productId)).stock;
         const payload = {
             orderId: String(pending._id),
@@ -475,5 +484,102 @@ describe('e-commerce API smoke flow', () => {
         expect((await Product.findById(productId)).sizeStock.map(({ quantity }) => quantity)).toEqual([before - 2, 0]);
         expect((await Order.findById(pending._id)).payment.status).toBe('PAID');
         expect((await Cart.findOne({ userId: customer._id })).items).toHaveLength(0);
+    }, 30000);
+
+    test('admin sales synchronize variants, the catalog, mixed-cart coupons, and checkout totals', async () => {
+        const variant = await Product.findOne({ slug: `${marker.toLowerCase()}-product-two` });
+        const portal = '/api/admin/sales';
+        const campaign = {
+            name: `${marker} Sale`, scope: 'PRODUCTS', productIds: [String(variant._id)],
+            discountType: 'FIXED', discountValue: 125, allowCoupons: false,
+        };
+        const queryProduct = () => request(app).get(`/api/customer/products/${variant._id}`);
+        const adminPost = (path) => request(app).post(`${portal}${path}`).set(auth(adminToken));
+        const saleNavigation = () => request(app).get('/api/customer/sale-navigation');
+        const quote = () => request(app).post('/api/shipping/quote').set(auth(customerToken))
+            .send({ shippingAddressId: addressId, paymentMethod: 'COD' });
+        expect((await request(app).post(`${portal}/product-options`).set(auth(customerToken)).send({ scope: 'SHOP' })).status).toBe(403);
+        const options = await adminPost('/product-options').send({
+            scope: 'CATEGORIES', categoryIds: [categoryId], search: 'product two', selectedIds: [productId],
+        });
+        expect(options.status).toBe(200);
+        expect(options.body.products.map(({ _id }) => _id)).toEqual([String(variant._id)]);
+        expect(options.body.selected.map(({ _id }) => _id)).toEqual([productId]);
+        const outOfScope = await adminPost('/product-options').send({
+            scope: 'CATEGORIES', categoryIds: [String(new mongoose.Types.ObjectId())], selectedIds: [productId],
+        });
+        expect(outOfScope.body).toMatchObject({ products: [], selected: [] });
+        for (const search of ['smoke product description', '.*']) {
+            const result = await adminPost('/product-options').send({ scope: 'PRODUCTS', search });
+            expect(result.body.products).toHaveLength(0);
+        }
+        expect((await request(app).post(portal).set(auth(customerToken)).send(campaign)).status).toBe(403);
+        const preview = await adminPost('/preview').send(campaign);
+        expect(preview.status).toBe(200);
+        expect(preview.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({ sku: 'TEST-S-RED', salePrice: 600 })]));
+        const draft = await adminPost('').send(campaign);
+        expect(draft.status).toBe(201);
+        const saleId = draft.body.sale._id;
+        expect((await saleNavigation()).body).toEqual({ active: false, name: null });
+        expect((await queryProduct()).body.product.storefrontPricing.price).toBe(725);
+        expect((await adminPost(`/${saleId}/publish`)).body.sale.status).toBe('LIVE');
+
+        const future = new Date(Date.now() + 3600000);
+        const end = new Date(+future + 3600000);
+        const scheduled = await adminPost('').send({
+            name: `${marker} Scheduled Sale`, scope: 'CATEGORIES', categoryIds: [categoryId],
+            excludedProductIds: [productId, String(new mongoose.Types.ObjectId())], discountType: 'PERCENT', discountValue: 20,
+            startsAt: future.toISOString(), endsAt: end.toISOString(),
+        });
+        expect(scheduled.status).toBe(201);
+        expect(scheduled.body.sale.excludedProductIds).toEqual([productId]);
+        const scheduledId = scheduled.body.sale._id;
+        expect((await adminPost(`/${scheduledId}/publish`)).body.sale.status).toBe('SCHEDULED');
+        expect((await saleNavigation()).body).toEqual({ active: true, name: campaign.name });
+        expect((await activeSales(future)).some((row) => String(row._id) === scheduledId)).toBe(true);
+        expect((await activeSales(end)).some((row) => String(row._id) === scheduledId)).toBe(false);
+        const overlap = await Sale.create({ ...campaign, name: `${marker} Overlap`, state: 'PUBLISHED' });
+        expect((await saleNavigation()).body).toEqual({ active: true, name: null });
+        expect((await adminPost(`/${overlap._id}/end`)).body.sale.status).toBe('ENDED');
+
+        expect((await queryProduct()).body.product.storefrontPricing).toMatchObject({ price: 600, originalPrice: 725, onCampaign: true });
+        const catalog = await request(app).get('/api/customer/products').query({ campaignOnly: true, maxPrice: 600, sortBy: 'price' });
+        expect(catalog.body.products.map((product) => product._id)).toEqual([String(variant._id)]);
+        const add = (data) => request(app).post('/api/cart/add').set(auth(customerToken)).send(data);
+        expect((await add({ productId: variant._id, quantity: 1, selectedSize: 'S', selectedColor: 'Red' })).body.summary)
+            .toMatchObject({ subtotal: 600, couponSubtotal: 0 });
+        expect((await add({ productId, quantity: 1, selectedSize: 'S' })).body.summary)
+            .toMatchObject({ subtotal: 1400, couponSubtotal: 800 });
+        const saleCouponCode = `${marker}-SALE-COUPON`;
+        expect((await request(app).post('/api/coupon').set(auth(adminToken)).send({
+            code: saleCouponCode, discountType: 'fixed', discountValue: 100, minimumCartValue: 500,
+        })).status).toBe(201);
+        const coupon = await request(app).post('/api/cart/apply-coupon').set(auth(customerToken)).send({ code: saleCouponCode });
+        expect(coupon.status).toBe(200);
+        expect(coupon.body.summary).toMatchObject({ subtotal: 1400, couponSubtotal: 800, discount: 100 });
+        const reviewed = await quote();
+        expect(reviewed.body.data).toMatchObject({ subtotal: 1400, discount: 100, pricingKey: expect.any(String) });
+        expect(reviewed.body.data.itemPrices[0]).toMatchObject({ price: 600, originalPrice: 725 });
+
+        const orderKey = `${marker}-sale-checkout`;
+        const checkout = (expectedPricingKey) => request(app).post('/api/orders').set(auth(customerToken))
+            .set('Idempotency-Key', orderKey).send({ shippingAddressId: addressId, expectedPricingKey });
+        expect((await adminPost(`/${saleId}/pause`)).body.sale.status).toBe('PAUSED');
+        expect((await saleNavigation()).body).toEqual({ active: false, name: null });
+        expect((await checkout(reviewed.body.data.pricingKey)).status).toBe(409);
+        expect((await adminPost(`/${saleId}/resume`)).body.sale.status).toBe('LIVE');
+        const ready = (await quote()).body.data;
+        const placed = await checkout(ready.pricingKey);
+        expect(placed.status).toBe(201);
+        expect(placed.body.data.order).toMatchObject({ grandTotal: ready.grandTotal, couponSubtotal: 800 });
+        expect(placed.body.data.order.orderItems[0]).toMatchObject({ unitPrice: 600, sale: { id: saleId } });
+        expect((await adminPost(`/${saleId}/end`)).body.sale.status).toBe('ENDED');
+        expect((await saleNavigation()).body).toEqual({ active: false, name: null });
+        await Sale.updateOne({ _id: scheduledId }, {
+            startsAt: new Date(Date.now() - 180000), endsAt: new Date(Date.now() - 60000),
+        });
+        expect((await saleNavigation()).body).toEqual({ active: false, name: null });
+        expect((await queryProduct()).body.product.storefrontPricing.onCampaign).toBe(false);
+        expect((await checkout(ready.pricingKey)).body.data.order.grandTotal).toBe(ready.grandTotal);
     }, 30000);
 });

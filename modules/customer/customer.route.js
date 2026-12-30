@@ -12,6 +12,7 @@ const
     getCustomerCategories,
     getCustomerSubcategories,
     getAvailableCoupons,
+    getSaleNavigation,
     validateCustomerCoupon} = require('./customer.controller');
 const {
     getCustomerProductsSchema,
@@ -21,6 +22,7 @@ const {
 
 router.get('/categories', getCustomerCategories);
 router.get('/subcategories', getCustomerSubcategories);
+router.get('/sale-navigation', getSaleNavigation);
 router.get('/coupons', optionalAuthMiddleware, getAvailableCoupons);
 router.post(
     '/coupons/validate',

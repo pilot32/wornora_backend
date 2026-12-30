@@ -19,7 +19,7 @@ const calculateCouponDiscount = (coupon, subtotal) => {
         discount = Math.min(discount, coupon.maximumDiscountAmount);
     }
 
-    return discount;
+    return Math.min(discount, subtotal);
 };
 
 const validateCouponRules = (coupon) => {

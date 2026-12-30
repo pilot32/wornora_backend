@@ -1,3 +1,7 @@
+jest.mock('../modules/sales/sale.model', () => ({
+    find: () => ({ sort: () => ({ lean: async () => [] }) }),
+}));
+
 const request = require('supertest');
 const mongoose = require('mongoose');
 const jwt = require('jsonwebtoken');
@@ -161,25 +165,21 @@ describe('Audit & checkout mitigations', () => {
         expect(slugRes.status).toHaveBeenCalledWith(200);
     });
 
-    test('customer getAllProducts supports sortBy=discount via aggregation', async () => {
-        Product.aggregate.mockResolvedValue([{ _id: 'p1', price: 2000, discountedPrice: 1000 }]);
-        Product.countDocuments.mockResolvedValue(1);
-        Product.populate.mockResolvedValue([{ _id: 'p1', price: 2000, discountedPrice: 1000 }]);
+    test('customer getAllProducts supports sorting by discount', async () => {
+        const rows = [{ _id: 'p1', price: 2000, discountedPrice: 1000 }, { _id: 'p2', price: 2000, discountedPrice: 800 }];
+        Product.find.mockReturnValueOnce({
+            select: jest.fn().mockReturnThis(),
+            sort: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue(rows),
+        }).mockReturnValueOnce({
+            populate: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue(rows),
+        });
 
         const res = createMockRes();
         await getAllProducts({ query: { sortBy: 'discount', sortOrder: 'desc' } }, res);
-
-        expect(Product.aggregate).toHaveBeenCalledWith(
-            expect.arrayContaining([
-                expect.objectContaining({
-                    $addFields: expect.objectContaining({ discountRatio: expect.any(Object) }),
-                }),
-                expect.objectContaining({
-                    $sort: { discountRatio: -1, createdAt: -1 },
-                }),
-            ])
-        );
         expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json.mock.calls[0][0].products.map((product) => product._id)).toEqual(['p2', 'p1']);
     });
 
     test('deleteCategoryByIdService prevents deleting categories with active children', async () => {
@@ -263,13 +263,16 @@ describe('Audit & checkout mitigations', () => {
 
     test('customer getAllProducts supports onSale, newArrival, featured sort, and getNewArrivals prioritizes newArrival', async () => {
         const queryChain = {
-            skip: jest.fn().mockReturnThis(),
-            limit: jest.fn().mockReturnThis(),
+            select: jest.fn().mockReturnThis(),
+            sort: jest.fn().mockReturnThis(),
             populate: jest.fn().mockReturnThis(),
-            sort: jest.fn().mockResolvedValue([]),
+            lean: jest.fn().mockResolvedValue([
+                { _id: 'p1', price: 1300, discountedPrice: 800 },
+                { _id: 'p2', price: 800 },
+                { _id: 'p3', price: 1400, discountedPrice: 450 },
+            ]),
         };
         Product.find.mockReturnValue(queryChain);
-        Product.countDocuments.mockResolvedValue(0);
 
         const res = createMockRes();
         await getAllProducts(
@@ -279,14 +282,15 @@ describe('Audit & checkout mitigations', () => {
 
         const usedFilter = Product.find.mock.calls[0][0];
         expect(usedFilter.newArrival).toBe(true);
-        expect(usedFilter.$expr.$and).toHaveLength(2);
-        expect(queryChain.sort).toHaveBeenCalledWith({ featured: -1, createdAt: -1 });
+        expect(res.json.mock.calls[0][0].products.map((product) => product._id)).toEqual(['p1']);
+        expect(queryChain.sort).toHaveBeenCalledWith({ featured: -1, createdAt: -1, _id: 1 });
         expect(res.status).toHaveBeenCalledWith(200);
 
         const newArrivalsChain = {
             populate: jest.fn().mockReturnThis(),
             sort: jest.fn().mockReturnThis(),
-            limit: jest.fn().mockResolvedValue([]),
+            limit: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue([]),
         };
         Product.find.mockReturnValue(newArrivalsChain);
         const arrivalsRes = createMockRes();

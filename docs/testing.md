@@ -55,7 +55,7 @@ From `X:\internship\frontend\eCommerce-Admin` in a second terminal:
 npm run dev -- --host 127.0.0.1 --strictPort
 ```
 
-Open `http://127.0.0.1:5173`. The frontend proxies `/api` to port 5001. Use the configured port so the browser origin matches backend CORS settings.
+Open `http://127.0.0.1:5173`. The frontend proxies `/api` to `http://127.0.0.1:5001` by default. If the backend uses a different port, set `BACKEND_URL` in the frontend's local environment before starting Vite. If you change the frontend origin, include it in the backend's `CORS_ORIGIN` setting.
 
 The existing `.env` configuration is preserved. Razorpay is configured with test keys. Brevo's account connectivity check passed; actual email delivery has not been exercised in this task. Cloudinary credentials are configured; uploads were not tested. Admin access uses existing database roles because `ADMIN_EMAILS` is empty. Admin order alert recipients also need configuration if those notifications are to be tested.
 

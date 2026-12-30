@@ -1,16 +1,14 @@
-const { resolveSelection } = require('../products/product-variants');
+const { activeSales, priceCart, priceSelection } = require('../sales/sale-pricing');
+const { validateSaleCoupon } = require('../sales/checkout-pricing');
 const { availableStock } = require('../products/size-stock');
 const Cart = require('./cart.model');
 const Product = require('../products/products.model');
 const { sameSelection, selectCartItem } = require('./cart-selection');
-const {
-    validateCouponForCartService,
-    calculateCouponDiscount
-} = require('../coupons/coupon.service');
+const { calculateCouponDiscount } = require('../coupons/coupon.service');
 
-const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock isActive sizes colors sizeStock variants imageAlt';
+const PRODUCT_POPULATE_FIELDS = 'name price discountedPrice images slug stock isActive sizes colors sizeStock variants imageAlt categoryId';
 
-const getEffectivePrice = (product, selection) => resolveSelection(product, selection.selectedSize, selection.selectedColor).price;
+const getEffectivePrice = (product, selection) => priceSelection(product, selection.selectedSize, selection.selectedColor, []).price;
 
 const populateCart = (cart) => cart.populate('items.productId', PRODUCT_POPULATE_FIELDS);
 
@@ -21,71 +19,38 @@ const createEmptyCartResponse = (userId) => ({
     appliedCoupon: null
 });
 
-const syncCartPrices = async (cart) => {
-    let changed = false;
-
-    cart.items.forEach((item) => {
-        const product = item.productId;
-
-        if (product && typeof product === 'object') {
-            const currentPrice = getEffectivePrice(product, item);
-            if (item.priceAddition !== currentPrice) {
-                item.priceAddition = currentPrice;
-                changed = true;
-            }
-        }
-    });
-
-    if (changed) {
-        await cart.save();
-        await populateCart(cart);
-    }
-};
-
-const calculateCartSummary = (cart, coupon = null) => {
-    const subtotal = cart.items.reduce(
-        (sum, item) => sum + (item.priceAddition * item.quantity),
-        0
-    );
-    const discount = coupon ? calculateCouponDiscount(coupon, subtotal) : 0;
+const calculateCartSummary = (cart, coupon = null, pricing = priceCart(cart, [])) => {
+    const { subtotal, couponSubtotal } = pricing;
+    const discount = coupon ? calculateCouponDiscount(coupon, couponSubtotal) : 0;
     const shipping = 0;
-
-    return {
-        subtotal,
-        discount,
-        shipping,
-        grandTotal: Math.max(subtotal - discount + shipping, 0)
-    };
+    return { subtotal, couponSubtotal, discount, shipping, grandTotal: Math.max(subtotal - discount + shipping, 0) };
 };
 
 const buildCartResponse = async (cart, userId) => {
-    if (!cart) {
-        return {
-            cart: createEmptyCartResponse(userId),
-            summary: calculateCartSummary({ items: [] })
-        };
-    }
+    if (!cart) return { cart: createEmptyCartResponse(userId), summary: calculateCartSummary({ items: [] }) };
 
     await populateCart(cart);
-    await syncCartPrices(cart);
-
+    const pricing = priceCart(cart, await activeSales());
     let coupon = null;
     if (cart.appliedCoupon) {
-        const subtotal = calculateCartSummary(cart).subtotal;
-
         try {
-            const couponResult = await validateCouponForCartService(cart.appliedCoupon, subtotal, new Date(), userId);
-            coupon = couponResult.coupon;
-        } catch (err) {
+            const result = await validateSaleCoupon(cart.appliedCoupon, pricing, new Date(), userId);
+            coupon = result.coupon;
+        } catch (error) {
+            if (!error.statusCode || error.statusCode >= 500) throw error;
+            await Cart.updateOne({ _id: cart._id, appliedCoupon: cart.appliedCoupon }, { appliedCoupon: null });
             cart.appliedCoupon = null;
-            await cart.save();
         }
     }
 
-    return {
-        cart,
-        summary: calculateCartSummary(cart, coupon)
-    };
+    const snapshot = cart.toObject();
+    snapshot.items = snapshot.items.map((item, index) => ({
+        ...item,
+        priceAddition: pricing.lines[index].price,
+        originalPrice: pricing.lines[index].originalPrice,
+        sale: pricing.lines[index].sale,
+    }));
+    return { cart: snapshot, summary: calculateCartSummary(cart, coupon, pricing) };
 };
 
 const getOrCreateCart = async (userId) => {
@@ -312,10 +277,8 @@ const applyCouponToCart = async (req, res) => {
         }
 
         await populateCart(cart);
-        await syncCartPrices(cart);
-
-        const subtotal = calculateCartSummary(cart).subtotal;
-        const couponResult = await validateCouponForCartService(code, subtotal, new Date(), userId);
+        const pricing = priceCart(cart, await activeSales());
+        const couponResult = await validateSaleCoupon(code, pricing, new Date(), userId);
 
         cart.appliedCoupon = couponResult.code;
         await cart.save();

@@ -1,3 +1,7 @@
+jest.mock('../modules/sales/sale.model', () => ({
+    find: () => ({ sort: () => ({ lean: async () => [] }) }),
+}));
+
 const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const request = require('supertest');

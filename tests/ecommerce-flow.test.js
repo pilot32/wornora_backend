@@ -6,9 +6,12 @@ const request = require('supertest');
 const app = require('../app');
 
 const User = require('../modules/users/user.models');
+const SignupChallenge = require('../modules/auth/signup-challenge.model');
+const USER_ROLES = require('../constants/roles');
 const Category = require('../modules/categories/category.model');
 const Subcategory = require('../modules/subcategories/subcategory.model');
 const Product = require('../modules/products/products.model');
+const { publishScheduledProducts } = require('../modules/products/publish-scheduled');
 const Address = require('../modules/address/address.model');
 const Cart = require('../modules/cart/cart.model');
 const Coupon = require('../modules/coupons/coupon.model');
@@ -93,6 +96,49 @@ afterAll(async () => {
 }, 30000);
 
 describe('e-commerce API smoke flow', () => {
+    test('activates the password only after signup verification and keeps admin access on email OTP', async () => {
+        const email = `${marker.toLowerCase()}-password@example.com`;
+        const password = 'A long test password for signup';
+        const signup = await request(app).post('/api/auth/signup').send({ name: 'Signup Customer', email, password });
+        expect(signup.status).toBe(202);
+        const { challengeId } = signup.body;
+        const verify = (code, id = challengeId) => request(app).post('/api/auth/signup/verify').send({ challengeId: id, code });
+        const passwordLogin = (value = password) => request(app).post('/api/auth/password-login').send({ email, password: value });
+
+        expect(await User.exists({ email })).toBeNull();
+        expect((await passwordLogin()).status).toBe(401);
+        expect((await request(app).post('/api/auth/verify-otp').send({ email, code: otpCode })).status).toBe(400);
+        expect((await verify(otpCode, crypto.randomUUID())).status).toBe(400);
+        expect((await verify('654321')).status).toBe(400);
+        expect((await request(app).post('/api/auth/signup/resend').send({ challengeId })).status).toBe(429);
+
+        await SignupChallenge.updateOne({ challengeId }, { sentAt: new Date(Date.now() - 61000) });
+        randomIntSpy.mockReturnValueOnce(345678);
+        expect((await request(app).post('/api/auth/signup/resend').send({ challengeId })).status).toBe(202);
+        expect((await verify(otpCode)).status).toBe(400);
+        const verified = await verify('345678');
+        expect(verified.status).toBe(201);
+        expect(verified.body.user).toMatchObject({ email, emailVerified: true, role: USER_ROLES.USER });
+        expect(verified.body.user).not.toHaveProperty('passwordHash');
+        expect((await verify('345678')).status).toBe(400);
+        expect((await passwordLogin('an incorrect password')).status).toBe(401);
+        const signedIn = await passwordLogin();
+        expect(signedIn.status).toBe(200);
+        expect(signedIn.body.user).not.toHaveProperty('passwordHash');
+
+        const duplicate = await request(app).post('/api/auth/signup').send({ name: 'Duplicate Signup', email, password: 'A different test password' });
+        expect(duplicate.status).toBe(202);
+        expect((await verify(otpCode, duplicate.body.challengeId)).status).toBe(400);
+
+        await User.updateOne({ email }, { role: USER_ROLES.ADMIN });
+        expect((await passwordLogin()).status).toBe(401);
+        expect((await request(app).get('/api/auth/profile').set(auth(signedIn.body.token))).status).toBe(401);
+        expect((await request(app).post('/api/auth/request-otp').send({ email })).status).toBe(200);
+        const otpLogin = await request(app).post('/api/auth/verify-otp').send({ email, code: otpCode });
+        expect(otpLogin.status).toBe(200);
+        expect((await request(app).post('/api/auth/test-admin').set(auth(otpLogin.body.token))).status).toBe(200);
+    }, 20000);
+
     test('migrates legacy checkout index while preserving unique keyed requests', async () => {
         const collection = mongoose.connection.db.collection('checkout_index_migration_test');
         await collection.createIndex({ userId: 1, checkoutRequestId: 1 }, { unique: true, sparse: true });
@@ -159,13 +205,14 @@ describe('e-commerce API smoke flow', () => {
             name: `${marker} Draft`, categoryId, subcategoryId,
             description: 'An incomplete draft for testing publish validation.', price: 1000,
         };
-        response = await request(app).post('/api/products').set(auth(adminToken)).send(incompleteProduct);
+        response = await request(app).post('/api/products').set(auth(adminToken)).send({ ...incompleteProduct, isActive: true });
         expect(response.status).toBe(400);
         expect(response.body.message).toMatch(/primary image/i);
 
         response = await request(app).post('/api/products').set(auth(adminToken))
-            .send({ ...incompleteProduct, images: ['https://example.com/product.jpg'], isActive: false });
+            .send({ ...incompleteProduct, images: ['https://example.com/product.jpg'] });
         expect(response.status).toBe(201);
+        expect(response.body.data.isActive).toBe(false);
         const draftId = response.body.data._id;
         response = await request(app).patch(`/api/products/${draftId}/status`).set(auth(adminToken))
             .send({ isActive: true });
@@ -186,6 +233,7 @@ describe('e-commerce API smoke flow', () => {
                 stock,
                 images: ['https://example.com/product.jpg'],
                 colors: [{ name: 'Red' }],
+                isActive: true,
                 ...attributes,
                 shippingDimensions: {
                     weightKg: 0.25,
@@ -332,16 +380,35 @@ describe('e-commerce API smoke flow', () => {
         expect(response.status).toBe(400);
 
         response = await createProduct(`${marker} Product Two`, `${marker.toLowerCase()}-product-two`, 1, {
-            sizes: ['S'], sizeStock: [{ size: 'S', quantity: 1 }],
+            sizes: ['S'], colors: [{ name: 'Red' }, { name: 'Blue' }],
+            variants: [{ size: 'S', color: 'Red', sku: 'TEST-S-RED', stock: 1, price: 725, image: 'https://example.com/red.jpg' },
+                { size: 'S', color: 'Blue', sku: 'TEST-S-BLUE', stock: 0 }],
         });
         expect(response.status).toBe(201);
         const secondProductId = response.body.data._id;
+        const originalVersion = response.body.data.updatedAt;
+        const restock = {
+            inventoryVersion: originalVersion,
+            variants: [{ size: 'S', color: 'Red', sku: 'TEST-S-RED', stock: 1, price: 725, image: 'https://example.com/red.jpg' },
+                { size: 'S', color: 'Blue', sku: 'TEST-S-BLUE', stock: 0 }],
+        };
+        response = await request(app).patch(`/api/products/${secondProductId}`).set(auth(adminToken)).send(restock);
+        expect(response.status).toBe(200);
+        response = await request(app).patch(`/api/products/${secondProductId}`).set(auth(adminToken)).send(restock);
+        expect(response.status).toBe(409);
 
         response = await request(app)
             .post('/api/cart/add')
             .set(auth(customerToken))
-            .send({ productId: secondProductId, quantity: 1, selectedSize: 'S' });
+            .send({ productId: secondProductId, quantity: 1, selectedSize: 'S', selectedColor: 'Blue' });
+        expect(response.status).toBe(400);
+
+        response = await request(app)
+            .post('/api/cart/add')
+            .set(auth(customerToken))
+            .send({ productId: secondProductId, quantity: 1, selectedSize: 'S', selectedColor: 'Red' });
         expect(response.status).toBe(200);
+        expect(response.body.summary.subtotal).toBe(725);
 
         response = await request(app)
             .post('/api/orders')
@@ -349,6 +416,9 @@ describe('e-commerce API smoke flow', () => {
             .send({ shippingAddressId: addressId, paymentMethod: 'COD', deliveryNotes: `${marker} cancellation` });
         expect(response.status).toBe(201);
         const secondOrderId = response.body.data.order._id;
+        expect(response.body.data.order.orderItems[0]).toMatchObject({
+            unitPrice: 725, variantSku: 'TEST-S-RED', image: 'https://example.com/red.jpg',
+        });
         expect((await Product.findById(secondProductId)).stock).toBe(0);
 
         response = await request(app)
@@ -358,7 +428,19 @@ describe('e-commerce API smoke flow', () => {
         expect(response.status).toBe(200);
         expect(response.body.data.order.orderStatus).toBe('CANCELLED');
         expect((await Product.findById(secondProductId)).stock).toBe(1);
-        expect((await Product.findById(secondProductId)).sizeStock[0].quantity).toBe(1);
+        expect((await Product.findById(secondProductId)).variants.map(({ stock }) => stock)).toEqual([1, 0]);
+
+        const tomorrow = new Date(Date.now() + 86400000);
+        response = await createProduct(`${marker} Scheduled`, `${marker.toLowerCase()}-scheduled`, 1, {
+            publishAt: tomorrow.toISOString(),
+        });
+        expect(response.status).toBe(201);
+        const scheduledId = response.body.data._id;
+        expect(response.body.data.isActive).toBe(false);
+        await publishScheduledProducts();
+        expect((await Product.findById(scheduledId)).isActive).toBe(false);
+        await publishScheduledProducts(tomorrow);
+        expect((await Product.findById(scheduledId)).isActive).toBe(true);
     }, 60000);
 
     test('concurrent and repeated payment verification commits stock once in a real transaction', async () => {

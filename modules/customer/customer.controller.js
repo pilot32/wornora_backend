@@ -89,8 +89,9 @@ const getAllProducts = async (req,res)=>{
                 filter.$and = [
                     ...(filter.$and || []),
                     { $or: [
-                        { sizeStock: { $exists: false } },
+                        { sizeStock: { $exists: false }, 'variants.0': { $exists: false } },
                         { sizeStock: { $elemMatch: { size: filter.sizes, quantity: { $gt: 0 } } } },
+                        { variants: { $elemMatch: { size: filter.sizes, stock: { $gt: 0 } } } },
                     ] },
                 ];
             }

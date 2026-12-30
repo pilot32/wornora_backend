@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../modules/users/user.models');
+const { requiresAdminOtp } = require('../modules/auth/session');
 
 const authMiddleware = async (req, res, next) => {
     try {
@@ -25,6 +26,9 @@ const authMiddleware = async (req, res, next) => {
         }
         if (user.isBlocked) {
             return res.status(403).json({ message: 'Your account has been suspended. Please contact support.' });
+        }
+        if (decoded.authMethod === 'password' && requiresAdminOtp(user)) {
+            return res.status(401).json({ message: 'Sign in with an email code to continue.' });
         }
 
         req.user = {

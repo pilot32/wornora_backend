@@ -1,3 +1,4 @@
+const { resolveSelection } = require('../products/product-variants');
 const { availableStock, changeOrderStock } = require('../products/size-stock');
 const mongoose = require('mongoose');
 const Order = require('./order.model');
@@ -29,11 +30,6 @@ const {
 } = require('../notifications/order-notification.service');
 const { logAdminAction } = require('../admin/audit.service');
 
-const getEffectivePrice = (product) => (
-    product.discountedPrice != null && product.discountedPrice > 0
-        ? product.discountedPrice
-        : product.price
-);
 const roundCurrency = (value) => Math.round(value * 100) / 100;
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const STOCK_RESTORE_STATUSES = [ORDER_STATUS.PLACED, ORDER_STATUS.CONFIRMED];
@@ -71,15 +67,16 @@ const buildAddressSnapshot = (address, email) => ({
 
 const buildOrderItems = (cart) => cart.items.map((item) => {
     const product = item.productId;
-    const unitPrice = getEffectivePrice(product);
+    const { variant, price: unitPrice, originalPrice, image } = resolveSelection(product, item.selectedSize, item.selectedColor);
 
     return {
         productId: product._id,
         name: product.name,
         slug: product.slug,
-        originalPrice: product.price,
+        originalPrice,
+        variantSku: variant?.sku,
         unitPrice,
-        image: product.images?.[0] || '',
+        image,
         quantity: item.quantity,
         selectedSize: item.selectedSize || '',
         selectedColor: item.selectedColor || '',
@@ -125,10 +122,10 @@ const validateCartItems = (cart) => {
             throw new ApiError(400, `Selected colour for ${product.name} is no longer available`);
         }
         const productKey = product._id.toString();
-        const sizeKey = JSON.stringify([productKey, item.selectedSize || '']);
+        const sizeKey = JSON.stringify([productKey, item.selectedSize || '', product.variants?.length ? item.selectedColor || '' : '']);
         const sizeQuantity = (sizeQuantities.get(sizeKey) || 0) + item.quantity;
         sizeQuantities.set(sizeKey, sizeQuantity);
-        if (Array.isArray(product.sizeStock) && sizeQuantity > availableStock(product, item.selectedSize)) {
+        if ((Array.isArray(product.sizeStock) || product.variants?.length) && sizeQuantity > availableStock(product, item.selectedSize, item.selectedColor)) {
             throw new ApiError(400, `Insufficient stock for ${product.name} in size ${item.selectedSize}`);
         }
         const totalQuantity = (productQuantities.get(productKey) || 0) + item.quantity;
@@ -297,13 +294,11 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
         let createdOrder;
 
         await session.withTransaction(async () => {
-            for (const item of cart.items) {
-                const updateResult = await changeOrderStock(Product, {
-                    productId: item.productId._id, selectedSize: item.selectedSize, quantity: item.quantity,
-                }, session);
+            for (const item of orderItems) {
+                const updateResult = await changeOrderStock(Product, item, session);
 
                 if (updateResult.modifiedCount !== 1) {
-                    throw new ApiError(400, `${item.productId.name} is no longer available in the requested quantity`);
+                    throw new ApiError(400, `${item.name} is no longer available in the requested quantity`);
                 }
             }
 

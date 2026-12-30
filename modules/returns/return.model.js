@@ -20,6 +20,7 @@ const returnItemSchema = new mongoose.Schema({
         type: String,
         default: '',
     },
+    variantSku: String,
     selectedColor: {
         type: String,
         default: '',

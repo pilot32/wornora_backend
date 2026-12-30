@@ -179,6 +179,8 @@ PATCH /api/admin/reviews/:id/status
 DELETE /api/admin/reviews/:id
 ```
 
+The admin list response includes an unfiltered summary of total, visible, and hidden reviews, plus the average rating of visible reviews. Filtered review results and pagination remain unchanged.
+
 ### 5. Return and refund management
 
 This is needed after order delivery/cancellation flows mature.
@@ -373,13 +375,12 @@ Suggested route:
 /admin/reviews
 ```
 
-Needed UI:
+Implemented UI:
 
-- Review table.
-- Product and customer columns.
-- Rating filter.
-- Verified-purchase badge.
-- Hide/delete action.
+- Summary cards for total, visible, hidden, and average visible rating.
+- Responsive review cards with product/customer details, rating, and verified-purchase status.
+- Search and visibility/rating filters with clear empty states and result pagination.
+- Clear hide/restore actions and a separately confirmed permanent delete action.
 
 ### 5. Returns and refunds admin page
 

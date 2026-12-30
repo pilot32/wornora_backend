@@ -12,6 +12,12 @@ const {
     updateHeroSlide,
     updateHeroSlideStatus,
     deleteHeroSlide,
+    getAuthSlides,
+    getAdminAuthSlides,
+    createAuthSlide,
+    updateAuthSlide,
+    updateAuthSlideStatus,
+    deleteAuthSlide,
     getPromoBanners,
     createPromoBanner,
     updatePromoBanner,
@@ -29,6 +35,8 @@ const {
     statusSchema,
     createHeroSlideSchema,
     updateHeroSlideSchema,
+    createAuthSlideSchema,
+    updateAuthSlideSchema,
     createPromoBannerSchema,
     updatePromoBannerSchema,
     createCategoryTileSchema,
@@ -76,6 +84,53 @@ router.delete(
     roleMiddleware(USER_ROLES.ADMIN),
     validationMiddleware(idParamSchema, 'params'),
     deleteHeroSlide
+);
+
+// ─── Auth Page Slides ────────────────────────────────────────────────────────
+
+// Public: only active slides are available to Login and Sign Up.
+router.get('/auth-slides', getAuthSlides);
+
+// Admin: list all slides, including inactive ones.
+router.get(
+    '/auth-slides/manage',
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
+    getAdminAuthSlides
+);
+
+router.post(
+    '/auth-slides',
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
+    validationMiddleware(createAuthSlideSchema),
+    createAuthSlide
+);
+
+router.patch(
+    '/auth-slides/:id',
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
+    validationMiddleware(idParamSchema, 'params'),
+    validationMiddleware(updateAuthSlideSchema),
+    updateAuthSlide
+);
+
+router.patch(
+    '/auth-slides/:id/status',
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
+    validationMiddleware(idParamSchema, 'params'),
+    validationMiddleware(statusSchema),
+    updateAuthSlideStatus
+);
+
+router.delete(
+    '/auth-slides/:id',
+    authMiddleware,
+    roleMiddleware(USER_ROLES.ADMIN),
+    validationMiddleware(idParamSchema, 'params'),
+    deleteAuthSlide
 );
 
 // ─── Promo Banners ───────────────────────────────────────────────────────────

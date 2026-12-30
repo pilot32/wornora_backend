@@ -96,6 +96,11 @@ addPaths(paths, '/api/home', [
     { path: '/hero-slides', methods: ['post'], summary: 'Create a hero slide', secured: true },
     { path: '/hero-slides/:id', methods: ['patch', 'delete'], summary: 'Update or delete a hero slide', secured: true },
     { path: '/hero-slides/:id/status', methods: ['patch'], summary: 'Update hero slide status', secured: true },
+    { path: '/auth-slides', methods: ['get'], summary: 'List active Login and Sign Up slides' },
+    { path: '/auth-slides/manage', methods: ['get'], summary: 'List all Login and Sign Up slides', secured: true },
+    { path: '/auth-slides', methods: ['post'], summary: 'Create a Login and Sign Up slide', secured: true },
+    { path: '/auth-slides/:id', methods: ['patch', 'delete'], summary: 'Update or delete a Login and Sign Up slide', secured: true },
+    { path: '/auth-slides/:id/status', methods: ['patch'], summary: 'Update Login and Sign Up slide status', secured: true },
     { path: '/promo-banners', methods: ['get'], summary: 'List promo banners' },
     { path: '/promo-banners', methods: ['post'], summary: 'Create a promo banner', secured: true },
     { path: '/promo-banners/:id', methods: ['patch', 'delete'], summary: 'Update or delete a promo banner', secured: true },
@@ -176,7 +181,7 @@ const swaggerSpec = swaggerJsdoc({
             description: 'API documentation for the e-commerce backend.'
         },
         servers: [{
-            url: `http://localhost:${process.env.PORT || 5000}`,
+            url: `http://localhost:${process.env.PORT || 5001}`,
             description: 'Local development server'
         }],
         components: {

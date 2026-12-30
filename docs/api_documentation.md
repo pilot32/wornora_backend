@@ -7,7 +7,7 @@ Welcome to the API documentation for the eCommerce Backend. This backend service
 ## 1. Overview & Setup
 
 ### Base URL
-By default, the server runs locally on the port specified in your `.env` file (e.g., `5000` or `8000`).
+By default, the server runs locally on the port specified in your `.env` file (e.g., `5001` or `8000`).
 ```
 http://localhost:<PORT>/api
 ```
@@ -1445,6 +1445,27 @@ Endpoints to manage the homepage Hero Slides, Promo Banners, and Category Tiles.
 
 ---
 
+### Login and Sign-Up Slides
+
+These slides are shared by both authentication pages and sorted by display order.
+
+#### List Active Slides
+*   **Path:** `GET /auth-slides`
+*   **Access:** Public
+
+#### Manage Slides
+*   **Path:** `GET /auth-slides/manage`
+*   **Access:** Authenticated, Admin Only
+
+#### Create a Slide
+*   **Path:** `POST /auth-slides`
+*   **Access:** Authenticated, Admin Only
+*   **Request Body:** `image` (valid URL, required), optional `eyebrow`, `title`, `subtitle`, `cta` (`label` and an internal path beginning with `/`), `isActive`, and non-negative `order`.
+
+Admins can update with `PATCH /auth-slides/:id`, toggle visibility with `PATCH /auth-slides/:id/status` (`{ "isActive": boolean }`), and delete with `DELETE /auth-slides/:id`.
+
+---
+
 ### 9.2 Promo Banners
 
 #### Get Promo Banners
@@ -1582,7 +1603,7 @@ Make sure your server is running locally:
 ```bash
 npm run dev
 ```
-By default, the server runs on port **5000** (Base URL: `http://localhost:5000/api`).
+By default, the server runs on port **5001** (Base URL: `http://localhost:5001/api`).
 
 ---
 
@@ -1592,17 +1613,17 @@ Since public routes do not require authentication, you can run simple GET reques
 
 #### 1. Fetch Hero Slides
 ```bash
-curl -X GET "http://localhost:5000/api/home/hero-slides"
+curl -X GET "http://localhost:5001/api/home/hero-slides"
 ```
 
 #### 2. Fetch Promo Banners
 ```bash
-curl -X GET "http://localhost:5000/api/home/promo-banners"
+curl -X GET "http://localhost:5001/api/home/promo-banners"
 ```
 
 #### 3. Fetch Category Tiles
 ```bash
-curl -X GET "http://localhost:5000/api/home/category-tiles"
+curl -X GET "http://localhost:5001/api/home/category-tiles"
 ```
 
 ---
@@ -1618,7 +1639,7 @@ Admin endpoints require a valid JWT token with the `ADMIN` role obtained via Ema
 
 #### 1. Create a Hero Slide (POST)
 ```bash
-curl -X POST "http://localhost:5000/api/home/hero-slides" \
+curl -X POST "http://localhost:5001/api/home/hero-slides" \
   -H "Authorization: Bearer <ADMIN_JWT_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -1635,7 +1656,7 @@ curl -X POST "http://localhost:5000/api/home/hero-slides" \
 #### 2. Update a Hero Slide (PATCH)
 Replace `YOUR_HERO_SLIDE_ID` with the `_id` returned from the create request:
 ```bash
-curl -X PATCH "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID" \
+curl -X PATCH "http://localhost:5001/api/home/hero-slides/YOUR_HERO_SLIDE_ID" \
   -H "Authorization: Bearer <ADMIN_JWT_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -1645,7 +1666,7 @@ curl -X PATCH "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID" \
 
 #### 3. Toggle a Hero Slide Status (PATCH)
 ```bash
-curl -X PATCH "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID/status" \
+curl -X PATCH "http://localhost:5001/api/home/hero-slides/YOUR_HERO_SLIDE_ID/status" \
   -H "Authorization: Bearer <ADMIN_JWT_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{
@@ -1655,7 +1676,7 @@ curl -X PATCH "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID/sta
 
 #### 4. Delete a Hero Slide (DELETE)
 ```bash
-curl -X DELETE "http://localhost:5000/api/home/hero-slides/YOUR_HERO_SLIDE_ID" \
+curl -X DELETE "http://localhost:5001/api/home/hero-slides/YOUR_HERO_SLIDE_ID" \
   -H "Authorization: Bearer <ADMIN_JWT_TOKEN>"
 ```
 

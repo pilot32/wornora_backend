@@ -59,6 +59,7 @@ const {
 const { getReviewEligibilityService } = require('../modules/reviews/review.service');
 const {
     getAdminCustomersService,
+    getAdminReviewsService,
     updateAdminCustomerStatusService,
     updateAdminReviewStatusService,
     deleteAdminReviewService,
@@ -117,6 +118,36 @@ describe('Backend new features: profile, discovery, reviews, and admin managemen
                 }),
             })
         );
+    });
+
+    test('getAdminReviewsService returns global moderation summary with filtered results', async () => {
+        const reviewQuery = {
+            populate: jest.fn().mockReturnThis(),
+            sort: jest.fn().mockReturnThis(),
+            skip: jest.fn().mockReturnThis(),
+            limit: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue([{ _id: 'review-1', rating: 5 }]),
+        };
+        Review.find.mockReturnValue(reviewQuery);
+        Review.countDocuments.mockResolvedValue(1);
+        Review.aggregate.mockResolvedValue([{
+            totalReviews: 8,
+            visibleReviews: 6,
+            hiddenReviews: 2,
+            averageVisibleRating: 4.666,
+        }]);
+
+        const result = await getAdminReviewsService({ page: 1, limit: 20, rating: 5 });
+
+        expect(result.reviews).toEqual([{ _id: 'review-1', rating: 5 }]);
+        expect(result.pagination.totalItems).toBe(1);
+        expect(result.summary).toEqual({
+            totalReviews: 8,
+            visibleReviews: 6,
+            hiddenReviews: 2,
+            averageRating: 4.7,
+        });
+        expect(Review.countDocuments).toHaveBeenCalledWith({ rating: 5 });
     });
 
     test('blocked user cannot request OTP', async () => {

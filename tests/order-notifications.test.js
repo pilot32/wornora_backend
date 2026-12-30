@@ -148,6 +148,7 @@ describe('Brevo order & shipping email notifications', () => {
             expect.objectContaining({
                 to: [{ email: 'priya@example.com' }],
                 subject: expect.stringContaining(sampleOrder.orderNumber),
+                htmlContent: expect.stringContaining('WORNORA'),
                 htmlContent: expect.stringContaining('Size: M, Color: Red'),
             })
         );

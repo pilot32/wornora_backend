@@ -1,5 +1,6 @@
 const { BrevoClient } = require('@getbrevo/brevo');
 const { parseSender } = require('../auth/otp-email.service');
+const { renderEmailTemplate } = require('./email-template');
 
 const EMAIL_TIMEOUT_MS = 10 * 1000;
 
@@ -70,6 +71,7 @@ const sendEmail = async ({ to, subject, html, text }) => {
     }
 
     const provider = getEmailProvider();
+    const htmlContent = renderEmailTemplate({ html, preheader: subject });
 
     if (provider === 'console' && process.env.NODE_ENV !== 'production') {
         console.log(`Email to ${recipients.join(', ')}: ${subject}`);
@@ -82,11 +84,11 @@ const sendEmail = async ({ to, subject, html, text }) => {
     }
 
     if (provider === 'brevo') {
-        await sendWithBrevo({ to: recipients, subject, html, text });
+        await sendWithBrevo({ to: recipients, subject, html: htmlContent, text });
         return { sent: true, provider: 'brevo', to: recipients };
     }
 
-    await sendWithResend({ to: recipients, subject, html, text });
+    await sendWithResend({ to: recipients, subject, html: htmlContent, text });
     return { sent: true, provider: 'resend', to: recipients };
 };
 

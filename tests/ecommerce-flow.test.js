@@ -452,6 +452,21 @@ describe('e-commerce API smoke flow', () => {
         const adminPost = (path) => request(app).post(`${portal}${path}`).set(auth(adminToken));
         const quote = () => request(app).post('/api/shipping/quote').set(auth(customerToken))
             .send({ shippingAddressId: addressId, paymentMethod: 'COD' });
+        expect((await request(app).post(`${portal}/product-options`).set(auth(customerToken)).send({ scope: 'SHOP' })).status).toBe(403);
+        const options = await adminPost('/product-options').send({
+            scope: 'CATEGORIES', categoryIds: [categoryId], search: 'product two', selectedIds: [productId],
+        });
+        expect(options.status).toBe(200);
+        expect(options.body.products.map(({ _id }) => _id)).toEqual([String(variant._id)]);
+        expect(options.body.selected.map(({ _id }) => _id)).toEqual([productId]);
+        const outOfScope = await adminPost('/product-options').send({
+            scope: 'CATEGORIES', categoryIds: [String(new mongoose.Types.ObjectId())], selectedIds: [productId],
+        });
+        expect(outOfScope.body).toMatchObject({ products: [], selected: [] });
+        for (const search of ['smoke product description', '.*']) {
+            const result = await adminPost('/product-options').send({ scope: 'PRODUCTS', search });
+            expect(result.body.products).toHaveLength(0);
+        }
         expect((await request(app).post(portal).set(auth(customerToken)).send(campaign)).status).toBe(403);
         const preview = await adminPost('/preview').send(campaign);
         expect(preview.status).toBe(200);
@@ -466,10 +481,11 @@ describe('e-commerce API smoke flow', () => {
         const end = new Date(+future + 3600000);
         const scheduled = await adminPost('').send({
             name: `${marker} Scheduled Sale`, scope: 'CATEGORIES', categoryIds: [categoryId],
-            excludedProductIds: [productId], discountType: 'PERCENT', discountValue: 20,
+            excludedProductIds: [productId, String(new mongoose.Types.ObjectId())], discountType: 'PERCENT', discountValue: 20,
             startsAt: future.toISOString(), endsAt: end.toISOString(),
         });
         expect(scheduled.status).toBe(201);
+        expect(scheduled.body.sale.excludedProductIds).toEqual([productId]);
         const scheduledId = scheduled.body.sale._id;
         expect((await adminPost(`/${scheduledId}/publish`)).body.sale.status).toBe('SCHEDULED');
         expect((await activeSales(future)).some((row) => String(row._id) === scheduledId)).toBe(true);

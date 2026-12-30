@@ -1,3 +1,7 @@
+jest.mock('../modules/sales/sale.model', () => ({
+    find: () => ({ sort: () => ({ lean: async () => [] }) }),
+}));
+
 const request = require('supertest');
 
 jest.mock('../modules/products/products.model', () => ({
@@ -42,9 +46,15 @@ describe('Catalog and coupon edge cases', () => {
                 lean: jest.fn().mockResolvedValue({ _id: CATEGORY_ID }),
             }),
         });
-        Product.aggregate.mockResolvedValueOnce([{ _id: 'p1', name: 'Silk Kurti', price: 1499 }]);
-        Product.countDocuments.mockResolvedValueOnce(1);
-        Product.populate.mockResolvedValueOnce([{ _id: 'p1', name: 'Silk Kurti', price: 1499 }]);
+        const rows = [{ _id: 'p1', name: 'Silk Kurti', price: 1499 }];
+        Product.find.mockReturnValueOnce({
+            select: jest.fn().mockReturnThis(),
+            sort: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue(rows),
+        }).mockReturnValueOnce({
+            populate: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue(rows),
+        });
 
         // Act
         const res = await request(app)
@@ -52,7 +62,7 @@ describe('Catalog and coupon edge cases', () => {
 
         // Assert
         expect(res.status).toBe(200);
-        const matchStage = Product.aggregate.mock.calls[0][0][0].$match;
+        const matchStage = Product.find.mock.calls[0][0];
         expect(matchStage.isActive).toBe(true);
         expect(String(matchStage.categoryId)).toBe(CATEGORY_ID);
         expect(matchStage.sizes).toEqual({ $regex: '^M$', $options: 'i' });

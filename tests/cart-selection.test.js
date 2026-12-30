@@ -1,3 +1,7 @@
+jest.mock('../modules/sales/sale.model', () => ({
+    find: () => ({ sort: () => ({ lean: async () => [] }) }),
+}));
+
 jest.mock('../modules/cart/cart.model', () => ({ findOne: jest.fn() }));
 jest.mock('../modules/products/products.model', () => ({ findById: jest.fn() }));
 jest.mock('../modules/coupons/coupon.service', () => ({
@@ -12,7 +16,7 @@ const { addToCartSchema, updateQuantitySchema, cartSelectionSchema } = require('
 const productId = '507f1f77bcf86cd799439011';
 const makeResponse = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn() });
 const makeCart = (items) => ({
-    items, save: jest.fn().mockResolvedValue(),
+    items, toObject() { return { items: this.items }; }, save: jest.fn().mockResolvedValue(),
     populate: jest.fn().mockImplementation(function () { return Promise.resolve(this); })
 });
 

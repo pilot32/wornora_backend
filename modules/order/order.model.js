@@ -96,6 +96,7 @@ const orderItemSchema = new mongoose.Schema({
     selectedSize: { type: String, default: '' },
     selectedColor: { type: String, default: '' },
     variantSku: String,
+    sale: { id: String, name: String, allowCoupons: Boolean },
     productId: {
         type: mongoose.Schema.Types.ObjectId,
         ref: 'Product',
@@ -214,6 +215,7 @@ const orderSchema = new mongoose.Schema({
     },
 
     orderItems: [orderItemSchema],
+    couponSubtotal: { type: Number, min: 0 },
 
     shippingAddress: {
         type: addressSchema,

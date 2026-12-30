@@ -1,12 +1,17 @@
 const jwt = require('jsonwebtoken');
 const request = require('supertest');
 
+jest.mock('../modules/sales/sale.model', () => ({
+    find: () => ({ sort: () => ({ lean: async () => [] }) }),
+}));
+
 jest.mock('../modules/users/user.models', () => ({
     findById: jest.fn(),
 }));
 jest.mock('../modules/cart/cart.model', () => ({
     findOne: jest.fn(),
     findOneAndUpdate: jest.fn(),
+    updateOne: jest.fn().mockResolvedValue({ modifiedCount: 1 }),
 }));
 jest.mock('../modules/products/products.model', () => ({
     findById: jest.fn(),
@@ -43,6 +48,7 @@ const makeCartDoc = (items = [], appliedCoupon = null) => ({
     userId: USER_ID,
     items,
     appliedCoupon,
+    toObject() { return { items: this.items, appliedCoupon: this.appliedCoupon }; },
     save: jest.fn().mockResolvedValue(true),
     populate: jest.fn().mockImplementation(function () {
         return Promise.resolve(this);
@@ -252,7 +258,7 @@ describe('Cart and product selection edge cases', () => {
 
         validateCouponForCartService.mockImplementation(async (code, subtotal) => {
             if (subtotal < 1000) {
-                throw new Error('Minimum cart value for this coupon is 1000');
+                throw Object.assign(new Error('Minimum cart value for this coupon is 1000'), { statusCode: 400 });
             }
             return { coupon, code: 'SAVE10', discount: Math.round(subtotal * 0.1) };
         });
@@ -275,6 +281,7 @@ describe('Cart and product selection edge cases', () => {
         expect(addRes.status).toBe(200);
         expect(addRes.body.summary).toEqual({
             subtotal: 1800,
+            couponSubtotal: 1800,
             discount: 180,
             shipping: 0,
             grandTotal: 1620,
@@ -291,6 +298,7 @@ describe('Cart and product selection edge cases', () => {
         expect(updateRes.status).toBe(200);
         expect(updateRes.body.summary).toEqual({
             subtotal: 1300,
+            couponSubtotal: 1300,
             discount: 130,
             shipping: 0,
             grandTotal: 1170,
@@ -306,6 +314,7 @@ describe('Cart and product selection edge cases', () => {
         expect(cart.appliedCoupon).toBeNull();
         expect(removeRes.body.summary).toEqual({
             subtotal: 800,
+            couponSubtotal: 800,
             discount: 0,
             shipping: 0,
             grandTotal: 800,

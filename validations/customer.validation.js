@@ -25,6 +25,7 @@ const getCustomerProductsSchema = Joi.object({
         .optional(),
     newArrival: Joi.boolean()
         .optional(),
+    campaignOnly: Joi.boolean(),
     onSale: Joi.boolean()
         .optional(),
     inStock: Joi.boolean()

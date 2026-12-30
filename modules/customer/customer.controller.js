@@ -7,6 +7,7 @@ const { validateCouponForCartService } = require('../coupons/coupon.service');
 const Order = require('../order/order.model');
 const ORDER_STATUS = require('../../constants/order.constants');
 const { PAYMENT_METHODS, PAYMENT_STATUS } = require('../../constants/payment.constants');
+const { activeSales, storefrontPricing, withStorefrontPricing } = require('../sales/sale-pricing');
 const { getPagination } = require('../../utils/pagination');
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -27,6 +28,7 @@ const getAllProducts = async (req,res)=>{
             featured,
             newArrival,
             onSale,
+            campaignOnly,
             inStock,
             style,
             material,
@@ -111,107 +113,44 @@ const getAllProducts = async (req,res)=>{
                 { 'colors.name': { $regex: escapedSearch, $options: 'i' } }
             ];
         }
-        const exprConditions = [];
-        if(minPrice !== undefined || maxPrice !== undefined){
-            const effectivePriceExpr = {
-                $cond: [
-                    { $and: [{ $ne: ['$discountedPrice', null] }, { $gt: ['$discountedPrice', 0] }] },
-                    '$discountedPrice',
-                    '$price'
-                ]
-            };
-            if(minPrice !== undefined) exprConditions.push({ $gte: [effectivePriceExpr, Number(minPrice)] });
-            if(maxPrice !== undefined) exprConditions.push({ $lte: [effectivePriceExpr, Number(maxPrice)] });
-        }
-        if(onSale === true){
-            exprConditions.push({
-                $and: [
-                    { $ne: ['$discountedPrice', null] },
-                    { $gt: ['$discountedPrice', 0] },
-                    { $lt: ['$discountedPrice', '$price'] }
-                ]
-            });
-        }
-        if(exprConditions.length === 1){
-            filter.$expr = exprConditions[0];
-        } else if (exprConditions.length > 1){
-            filter.$expr = { $and: exprConditions };
-        }
-
+        const sales = await activeSales();
+        const populate = [
+            { path: 'categoryId', select: 'name slug' },
+            { path: 'subcategoryId', select: 'name slug' },
+        ];
+        const direction = sortOrder === 'asc' ? 1 : -1;
+        const sort = sortBy === 'featured' ? { featured: -1, createdAt: -1 }
+            : sortBy === 'newest' ? { newArrival: -1, createdAt: -1 }
+                : { [sortBy]: direction };
         let products;
         let total;
-
-        if (sortBy === 'price' || sortBy === 'discount') {
-            const matchFilter = { ...filter };
-            if (typeof matchFilter.categoryId === 'string' && mongoose.Types.ObjectId.isValid(matchFilter.categoryId)) {
-                matchFilter.categoryId = new mongoose.Types.ObjectId(matchFilter.categoryId);
+        const priceSort = sortBy === 'price' || sortBy === 'discount';
+        if (priceSort || onSale || campaignOnly || minPrice !== undefined || maxPrice !== undefined) {
+            const candidates = await Product.find(filter)
+                .select('categoryId isActive price discountedPrice variants.size variants.color variants.price variants.stock')
+                .sort(priceSort ? { createdAt: -1, _id: 1 } : { ...sort, _id: 1 }).lean();
+            const priced = candidates.map((product) => {
+                const pricing = storefrontPricing(product, sales);
+                const discount = pricing.originalPrice > 0 ? (pricing.originalPrice - pricing.price) / pricing.originalPrice : 0;
+                return { id: product._id, price: pricing.price, onCampaign: pricing.onCampaign, discount };
+            }).filter((row) =>
+                (!onSale || row.discount > 0 || row.onCampaign)
+                && (!campaignOnly || row.onCampaign)
+                && (minPrice === undefined || row.price >= Number(minPrice))
+                && (maxPrice === undefined || row.price <= Number(maxPrice)));
+            if (priceSort) {
+                const field = sortBy === 'price' ? 'price' : 'discount';
+                priced.sort((a, b) => direction * (a[field] - b[field]));
             }
-            if (typeof matchFilter.subcategoryId === 'string' && mongoose.Types.ObjectId.isValid(matchFilter.subcategoryId)) {
-                matchFilter.subcategoryId = new mongoose.Types.ObjectId(matchFilter.subcategoryId);
-            }
-            const sortDir = sortOrder === 'asc' ? 1 : -1;
-            const effectivePriceField = {
-                $cond: [
-                    { $and: [{ $ne: ['$discountedPrice', null] }, { $gt: ['$discountedPrice', 0] }] },
-                    '$discountedPrice',
-                    '$price'
-                ]
-            };
-            const discountRatioField = {
-                $cond: [
-                    {
-                        $and: [
-                            { $gt: ['$price', 0] },
-                            { $ne: ['$discountedPrice', null] },
-                            { $gt: ['$discountedPrice', 0] },
-                            { $lt: ['$discountedPrice', '$price'] }
-                        ]
-                    },
-                    { $divide: [{ $subtract: ['$price', '$discountedPrice'] }, '$price'] },
-                    0
-                ]
-            };
-            const sortSpec = sortBy === 'discount'
-                ? { discountRatio: sortDir, createdAt: -1 }
-                : { effectivePrice: sortDir, createdAt: -1 };
-
-            const [aggregated, countResult] = await Promise.all([
-                Product.aggregate([
-                    { $match: matchFilter },
-                    { $addFields: { effectivePrice: effectivePriceField, discountRatio: discountRatioField } },
-                    { $sort: sortSpec },
-                    { $skip: skip },
-                    { $limit: limit },
-                    { $project: { effectivePrice: 0, discountRatio: 0 } }
-                ]),
-                Product.countDocuments(filter)
-            ]);
-
-            products = await Product.populate(aggregated, [
-                { path: 'categoryId', select: 'name slug' },
-                { path: 'subcategoryId', select: 'name slug' }
-            ]);
-            total = countResult;
+            total = priced.length;
+            const pageIds = priced.slice(skip, skip + limit).map((row) => row.id);
+            const docs = await Product.find({ ...filter, _id: { $in: pageIds } }).populate(populate).lean();
+            const byId = new Map(docs.map((doc) => [String(doc._id), doc]));
+            products = pageIds.map((id) => byId.get(String(id))).filter(Boolean);
         } else {
-            const sort = {};
-            if (sortBy === 'featured') {
-                sort.featured = -1;
-                sort.createdAt = -1;
-            } else if (sortBy === 'newest') {
-                sort.newArrival = -1;
-                sort.createdAt = -1;
-            } else {
-                sort[sortBy] = sortOrder === 'asc' ? 1 : -1;
-            }
-
             [products, total] = await Promise.all([
-                Product.find(filter)
-                    .skip(skip)
-                    .limit(limit)
-                    .populate('categoryId','name slug')
-                    .populate('subcategoryId','name slug')
-                    .sort(sort),
-                Product.countDocuments(filter)
+                Product.find(filter).skip(skip).limit(limit).populate(populate).sort({ ...sort, _id: 1 }).lean(),
+                Product.countDocuments(filter),
             ]);
         }
 
@@ -220,7 +159,7 @@ const getAllProducts = async (req,res)=>{
             limit,
             total,
             totalPages: Math.ceil(total / limit),
-            products
+            products: products.map((product) => withStorefrontPricing(product, sales))
         });
     }
     catch(err){
@@ -232,6 +171,11 @@ const getAllProducts = async (req,res)=>{
  * since we have less products that why 
  */
 
+const addStorefrontPrices = async (products) => {
+    const sales = await activeSales();
+    return products.map((product) => withStorefrontPricing(product, sales));
+};
+
 const getFeaturedProducts = async (req,res) =>{
     try{
         const products = await Product.find({
@@ -239,8 +183,8 @@ const getFeaturedProducts = async (req,res) =>{
         featured: true
     })
         .populate('categoryId', 'name slug')
-        .populate('subcategoryId', 'name slug');
-    res.status(200).json({products});
+        .populate('subcategoryId', 'name slug').lean();
+    res.status(200).json({ products: await addStorefrontPrices(products) });
     }
     catch(err){
     
@@ -258,8 +202,8 @@ const getNewArrivals = async(req,res)=>{
         .populate('categoryId', 'name slug')
         .populate('subcategoryId', 'name slug')
         .sort({newArrival:-1, createdAt:-1})
-        .limit(12);
-        res.status(200).json({products});
+        .limit(12).lean();
+        res.status(200).json({ products: await addStorefrontPrices(products) });
     }
     catch(err){
         res.status(500).json({message:err.message});
@@ -284,7 +228,7 @@ const getProductById = async(req,res)=>{
     if(!product){
         return res.status(404).json({'message':'no product found'});
     }
-    return res.status(200).json({product});
+    return res.status(200).json({ product: withStorefrontPricing(product, await activeSales()) });
     }
     catch(err){
         res.status(500).json({

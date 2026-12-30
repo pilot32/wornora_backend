@@ -7,6 +7,7 @@ const objectId = Joi.string()
     });
 
 const createRazorpayPaymentOrderSchema = Joi.object({
+    expectedPricingKey: Joi.string().hex().length(64).optional(),
     shippingAddressId: objectId.required().messages({
         'any.required': 'Shipping address is required'
     }),

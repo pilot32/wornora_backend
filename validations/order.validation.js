@@ -10,6 +10,7 @@ const objectId = Joi.string()
     });
 
 const createOrderSchema = Joi.object({
+    expectedPricingKey: Joi.string().hex().length(64).optional(),
     shippingAddressId: objectId
         .required()
         .messages({

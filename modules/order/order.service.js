@@ -1,4 +1,4 @@
-const { resolveSelection } = require('../products/product-variants');
+const { getCheckoutPricing, checkoutTotals, PRICE_CHANGED } = require('../sales/checkout-pricing');
 const { availableStock, changeOrderStock } = require('../products/size-stock');
 const mongoose = require('mongoose');
 const Order = require('./order.model');
@@ -8,7 +8,6 @@ const User = require('../users/user.models');
 const ReturnRequest = require('../returns/return.model');
 const { getAddressByIdService } = require('../address/address.service');
 const {
-    validateCouponForCartService,
     incrementCouponUsage,
     decrementCouponUsage,
     assertCouponValidForOrderCompletion
@@ -30,7 +29,6 @@ const {
 } = require('../notifications/order-notification.service');
 const { logAdminAction } = require('../admin/audit.service');
 
-const roundCurrency = (value) => Math.round(value * 100) / 100;
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const STOCK_RESTORE_STATUSES = [ORDER_STATUS.PLACED, ORDER_STATUS.CONFIRMED];
 const FINAL_STATUSES = [ORDER_STATUS.CANCELLED, ORDER_STATUS.RETURNED];
@@ -65,22 +63,23 @@ const buildAddressSnapshot = (address, email) => ({
     country: address.country || 'India'
 });
 
-const buildOrderItems = (cart) => cart.items.map((item) => {
+const buildOrderItems = (cart, pricing) => cart.items.map((item, index) => {
     const product = item.productId;
-    const { variant, price: unitPrice, originalPrice, image } = resolveSelection(product, item.selectedSize, item.selectedColor);
+    const { variant, price: unitPrice, originalPrice, image, sale, total } = pricing.lines[index];
 
     return {
         productId: product._id,
         name: product.name,
         slug: product.slug,
         originalPrice,
+        sale,
         variantSku: variant?.sku,
         unitPrice,
         image,
         quantity: item.quantity,
         selectedSize: item.selectedSize || '',
         selectedColor: item.selectedColor || '',
-        totalPrice: unitPrice * item.quantity
+        totalPrice: total / 100
     };
 });
 
@@ -184,24 +183,16 @@ const getCheckoutDetails = async (userId, data, paymentMethod) => {
 
     validateCartItems(cart);
 
-    const orderItems = buildOrderItems(cart);
-    const subTotal = orderItems.reduce((sum, item) => sum + item.totalPrice, 0);
-    let appliedCoupon = {
-        code: null,
-        discountType: null,
-        discountValue: null
+    const pricing = await getCheckoutPricing(cart, userId, data.expectedPricingKey);
+    const orderItems = buildOrderItems(cart, pricing);
+    const subTotal = pricing.subtotal;
+    const coupon = pricing.couponResult?.coupon;
+    const appliedCoupon = {
+        code: coupon?.code ?? null,
+        discountType: coupon?.discountType ?? null,
+        discountValue: coupon?.discountValue ?? null,
     };
-    let discountAmount = 0;
-
-    if (cart.appliedCoupon) {
-        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal, new Date(), userId);
-        appliedCoupon = {
-            code: couponResult.coupon.code,
-            discountType: couponResult.coupon.discountType,
-            discountValue: couponResult.coupon.discountValue
-        };
-        discountAmount = couponResult.discount;
-    }
+    const discountAmount = pricing.discount;
 
     const shippingQuote = await quoteCartShipment({
         cart,
@@ -211,7 +202,8 @@ const getCheckoutDetails = async (userId, data, paymentMethod) => {
     });
     const deliveryCharges = shippingQuote.deliveryCharge;
     const tax = 0;
-    const grandTotal = roundCurrency(Math.max(subTotal - discountAmount + deliveryCharges + tax, 0));
+    const { grandTotal, pricingKey } = checkoutTotals(cart, pricing, deliveryCharges);
+    if (data.expectedPricingKey && data.expectedPricingKey !== pricingKey) throw new ApiError(409, PRICE_CHANGED);
 
     return {
         user,
@@ -220,6 +212,7 @@ const getCheckoutDetails = async (userId, data, paymentMethod) => {
         billingAddress,
         orderItems,
         subTotal,
+        couponSubtotal: pricing.couponSubtotal,
         appliedCoupon,
         discountAmount,
         shippingQuote,
@@ -242,50 +235,10 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
         return existingOrder;
     }
 
-    const [user, cart, shippingAddress, billingAddress] = await Promise.all([
-        User.findById(userId),
-        Cart.findOne({ userId }).populate('items.productId'),
-        getAddressByIdService(userId, data.shippingAddressId),
-        getAddressByIdService(userId, data.billingAddressId || data.shippingAddressId)
-    ]);
-
-    if (!user) {
-        throw new ApiError(404, 'User not found');
-    }
-    if (user.isBlocked) {
-        throw new ApiError(403, 'Your account has been suspended. Please contact support.');
-    }
-
-    validateCartItems(cart);
-
-    const orderItems = buildOrderItems(cart);
-    const subTotal = orderItems.reduce((sum, item) => sum + item.totalPrice, 0);
-    let appliedCoupon = {
-        code: null,
-        discountType: null,
-        discountValue: null
-    };
-    let discountAmount = 0;
-
-    if (cart.appliedCoupon) {
-        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal, new Date(), userId);
-        appliedCoupon = {
-            code: couponResult.coupon.code,
-            discountType: couponResult.coupon.discountType,
-            discountValue: couponResult.coupon.discountValue
-        };
-        discountAmount = couponResult.discount;
-    }
-
-    const shippingQuote = await quoteCartShipment({
-        cart,
-        shippingAddress,
-        paymentMethod,
-        declaredValue: Math.max(subTotal - discountAmount, 0)
-    });
-    const deliveryCharges = shippingQuote.deliveryCharge;
-    const tax = 0;
-    const grandTotal = roundCurrency(Math.max(subTotal - discountAmount + deliveryCharges + tax, 0));
+    const {
+        user, cart, shippingAddress, billingAddress, orderItems, appliedCoupon,
+        subTotal, couponSubtotal, discountAmount, deliveryCharges, shippingQuote, tax, grandTotal,
+    } = await getCheckoutDetails(userId, data, paymentMethod);
     const orderNumber = await createUniqueOrderNumber();
 
     const session = await mongoose.startSession();
@@ -315,6 +268,7 @@ const createCodOrderService = async (userId, data, checkoutRequestId) => {
                 billingAddress: buildAddressSnapshot(billingAddress, user.email),
                 appliedCoupon,
                 subTotal,
+                couponSubtotal,
                 discountAmount,
                 deliveryCharges,
                 shippingQuote: buildShippingQuoteSnapshot(shippingQuote),
@@ -402,6 +356,7 @@ const createRazorpayPaymentOrderService = async (userId, data, checkoutRequestId
             billingAddress: buildAddressSnapshot(checkout.billingAddress, checkout.user.email),
             appliedCoupon: checkout.appliedCoupon,
             subTotal: checkout.subTotal,
+            couponSubtotal: checkout.couponSubtotal,
             discountAmount: checkout.discountAmount,
             deliveryCharges: checkout.deliveryCharges,
             shippingQuote: buildShippingQuoteSnapshot(checkout.shippingQuote),
@@ -499,7 +454,7 @@ const verifyRazorpayPaymentService = async (userId, data) => {
             }
 
             if (order.appliedCoupon?.code) {
-                await assertCouponValidForOrderCompletion(order.appliedCoupon.code, userId, order._id, session, order.subTotal);
+                await assertCouponValidForOrderCompletion(order.appliedCoupon.code, userId, order._id, session, order.couponSubtotal ?? order.subTotal);
                 await incrementCouponUsage(order.appliedCoupon.code, session);
             }
 

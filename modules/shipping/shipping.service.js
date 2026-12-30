@@ -1,7 +1,6 @@
-const { resolveSelection } = require('../products/product-variants');
+const { getCheckoutPricing, checkoutTotals } = require('../sales/checkout-pricing');
 const Cart = require('../cart/cart.model');
 const { getAddressByIdService } = require('../address/address.service');
-const { validateCouponForCartService } = require('../coupons/coupon.service');
 const { getShippingProvider } = require('./shipping-provider.service');
 const ApiError = require('../../utils/apiError');
 
@@ -90,31 +89,18 @@ const quoteCartShipment = async ({ cart, shippingAddress, paymentMethod, declare
 
 const getShippingQuoteForCartService = async (userId, data) => {
     const [cart, shippingAddress] = await Promise.all([
-        Cart.findOne({ userId }).populate('items.productId', 'name isActive price discountedPrice shippingDimensions variants'),
+        Cart.findOne({ userId }).populate('items.productId', 'name isActive price discountedPrice shippingDimensions variants categoryId'),
         getAddressByIdService(userId, data.shippingAddressId)
     ]);
 
-    const subTotal = cart?.items.reduce((sum, item) => {
-        const product = item.productId;
-        const productPrice = product && typeof product === 'object'
-            ? resolveSelection(product, item.selectedSize, item.selectedColor).price
-            : undefined;
-        const unitPrice = productPrice ?? item.priceAddition ?? 0;
-        return sum + (unitPrice * item.quantity);
-    }, 0) || 0;
-    let discountAmount = 0;
-
-    if (cart?.appliedCoupon) {
-        const couponResult = await validateCouponForCartService(cart.appliedCoupon, subTotal, new Date(), userId);
-        discountAmount = couponResult.discount;
-    }
-
-    return quoteCartShipment({
+    const pricing = await getCheckoutPricing(cart, userId);
+    const quote = await quoteCartShipment({
         cart,
         shippingAddress,
         paymentMethod: data.paymentMethod,
-        declaredValue: Math.max(subTotal - discountAmount, 0)
+        declaredValue: Math.max(pricing.subtotal - pricing.discount, 0)
     });
+    return { ...quote, ...checkoutTotals(cart, pricing, quote.deliveryCharge) };
 };
 
 module.exports = {

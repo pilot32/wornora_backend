@@ -1,3 +1,7 @@
+jest.mock('../modules/sales/sale.model', () => ({
+    find: () => ({ sort: () => ({ lean: async () => [] }) }),
+}));
+
 const express = require('express');
 const request = require('supertest');
 
@@ -272,15 +276,16 @@ describe('Backend audit bug fixes', () => {
         );
     });
 
-    test('customer getAllProducts filters by effectivePrice expression and escapes search regex', async () => {
-        const queryChain = {
-            skip: jest.fn().mockReturnThis(),
-            limit: jest.fn().mockReturnThis(),
+    test('customer getAllProducts filters by effective price and escapes search regex', async () => {
+        const rows = [{ _id: 'p1', price: 1400, discountedPrice: 1100 }, { _id: 'p2', price: 1501 }];
+        Product.find.mockReturnValueOnce({
+            select: jest.fn().mockReturnThis(),
+            sort: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue(rows),
+        }).mockReturnValueOnce({
             populate: jest.fn().mockReturnThis(),
-            sort: jest.fn().mockResolvedValue([]),
-        };
-        Product.find.mockReturnValue(queryChain);
-        Product.countDocuments.mockResolvedValue(0);
+            lean: jest.fn().mockResolvedValue(rows),
+        });
 
         const req = {
             query: {
@@ -294,8 +299,7 @@ describe('Backend audit bug fixes', () => {
         await getAllProducts(req, res);
 
         const usedFilter = Product.find.mock.calls[0][0];
-        expect(usedFilter.$expr).toBeDefined();
-        expect(JSON.stringify(usedFilter.$expr)).toContain('$discountedPrice');
+        expect(res.json.mock.calls[0][0].products.map((product) => product._id)).toEqual(['p1']);
         expect(usedFilter.$or[0].name.$regex).toBe('kurti\\(silk\\)\\+');
         expect(res.status).toHaveBeenCalledWith(200);
     });
@@ -471,6 +475,7 @@ describe('Backend audit bug fixes', () => {
 
         Product.findById.mockResolvedValue(product);
         const cartDoc = {
+            toObject() { return { items: this.items }; },
             _id: 'cart-1',
             userId,
             items: [],
@@ -591,23 +596,20 @@ describe('Backend audit bug fixes', () => {
     });
 
     test('customer getAllProducts sorts by effectivePrice when sortBy=price and categories/subcategories escape search regex', async () => {
-        Product.aggregate.mockResolvedValue([{ _id: 'p1', price: 2000, discountedPrice: 900 }]);
-        Product.countDocuments.mockResolvedValue(1);
-        Product.populate.mockResolvedValue([{ _id: 'p1', price: 2000, discountedPrice: 900 }]);
+        const rows = [{ _id: 'p1', price: 2000, discountedPrice: 900 }, { _id: 'p2', price: 850 }];
+        Product.find.mockReturnValueOnce({
+            select: jest.fn().mockReturnThis(),
+            sort: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue(rows),
+        }).mockReturnValueOnce({
+            populate: jest.fn().mockReturnThis(),
+            lean: jest.fn().mockResolvedValue(rows),
+        });
 
         const res = createMockRes();
         await getAllProducts({ query: { sortBy: 'price', sortOrder: 'asc' } }, res);
-        expect(Product.aggregate).toHaveBeenCalledWith(
-            expect.arrayContaining([
-                expect.objectContaining({
-                    $addFields: expect.objectContaining({ effectivePrice: expect.any(Object) }),
-                }),
-                expect.objectContaining({
-                    $sort: { effectivePrice: 1, createdAt: -1 },
-                }),
-            ])
-        );
         expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json.mock.calls[0][0].products.map((product) => product._id)).toEqual(['p2', 'p1']);
 
         Category.find.mockReturnValue({ sort: jest.fn().mockResolvedValue([]) });
         await getAllCategoryService({ search: 'Silk(New)+*' });

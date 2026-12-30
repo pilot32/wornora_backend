@@ -5,7 +5,7 @@ const app = require('./app');
 const { publishScheduledProducts } = require('./modules/products/publish-scheduled');
 const { getStartupStatus, printStartupStatus } = require('./utils/startupStatus');
 
-const port = process.env.PORT || 5000;
+const port = process.env.PORT || 5001;
 
 const runPublishCheck = () => publishScheduledProducts()
     .catch(() => console.warn('Scheduled products could not be published.'));
